@@ -1,0 +1,53 @@
+{
+  "name": "@pi-desktop/desktop",
+  "productName": "Pi Desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/main/index.cjs",
+  "scripts": {
+    "dev": "node ./scripts/dev.mjs",
+    "dev:main": "nodemon --watch src --watch tsup.config.ts --watch ../../packages/contracts/src --watch ../../packages/pi-runtime/src --ext ts --exec \"npm run start\"",
+    "build": "tsup",
+    "launch": "electron .",
+    "start": "npm run build && npm run launch",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@assistant-ui/react-pi": "0.0.16",
+    "@earendil-works/pi-coding-agent": "0.84.1",
+    "@pi-desktop/contracts": "0.1.0",
+    "@pi-desktop/pi-runtime": "0.1.0"
+  },
+  "devDependencies": {
+    "electron": "43.0.0",
+    "electron-builder": "26.15.3",
+    "nodemon": "3.1.14",
+    "tsup": "8.5.1"
+  },
+  "build": {
+    "appId": "dev.pi.desktop",
+    "productName": "Pi Desktop",
+    "executableName": "Pi Desktop",
+    "asar": false,
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../desktop-ui/dist",
+        "to": "renderer"
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.developer-tools",
+      "hardenedRuntime": false,
+      "identity": "-",
+      "target": ["dir"]
+    }
+  }
+}

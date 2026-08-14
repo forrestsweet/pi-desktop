@@ -1,0 +1,28 @@
+{
+  "name": "pi-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Open-source desktop client for the Pi coding agent.",
+  "workspaces": [
+    "packages/contracts",
+    "packages/pi-runtime",
+    "apps/desktop-ui",
+    "apps/desktop"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w @pi-desktop/desktop",
+    "dev:desktop": "npm run dev:main -w @pi-desktop/desktop",
+    "dev:renderer": "npm run dev -w @pi-desktop/desktop-ui",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "lint": "npm run lint --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "build": "npm run build -w @pi-desktop/desktop-ui -w @pi-desktop/desktop"
+  },
+  "engines": {
+    "node": ">=22.19"
+  },
+  "devDependencies": {
+    "tsx": "4.23.1",
+    "typescript": "6.0.2"
+  }
+}

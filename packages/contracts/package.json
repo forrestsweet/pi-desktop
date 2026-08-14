@@ -1,0 +1,16 @@
+{
+  "name": "@pi-desktop/contracts",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "tsx --test src/*.test.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@assistant-ui/react-pi": "0.0.16"
+  }
+}

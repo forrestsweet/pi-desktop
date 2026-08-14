@@ -1,0 +1,15 @@
+node_modules
+dist
+out
+release
+.DS_Store
+*.log
+.env
+.env.local
+.turbo
+.vite
+coverage
+
+# Local development notes
+/AGENTS.md
+/docs/

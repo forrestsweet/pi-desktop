@@ -1,0 +1,58 @@
+:where(.aui-md-streaming-text[data-status="running"]):empty::after,
+:where(.aui-md-streaming-text[data-status="running"])
+  > :where(:not(ol):not(ul):not(pre)):last-child::after,
+:where(.aui-md-streaming-text[data-status="running"])
+  > pre:last-child
+  code::after,
+:where(.aui-md-streaming-text[data-status="running"])
+  > :where(:is(ol, ul):last-child)
+  > :where(li:last-child:not(:has(* > li)))::after,
+:where(.aui-md-streaming-text[data-status="running"])
+  > :where(:is(ol, ul):last-child)
+  > :where(li:last-child)
+  > :where(:is(ol, ul):last-child)
+  > :where(li:last-child:not(:has(* > li)))::after,
+:where(.aui-md-streaming-text[data-status="running"])
+  > :where(:is(ol, ul):last-child)
+  > :where(li:last-child)
+  > :where(:is(ol, ul):last-child)
+  > :where(li:last-child)
+  > :where(:is(ol, ul):last-child)
+  > :where(li:last-child)::after {
+  background-color: #3b82f6;
+  border-radius: 9999px;
+  content: "";
+  display: inline-block;
+  height: 1rem;
+  margin: 0 0 -0.125rem 0.125rem;
+  width: 0.125rem;
+}
+
+.dark :where(.aui-md-streaming-text[data-status="running"]):empty::after,
+.dark
+  :where(.aui-md-streaming-text[data-status="running"])
+  > :where(:not(ol):not(ul):not(pre)):last-child::after,
+.dark
+  :where(.aui-md-streaming-text[data-status="running"])
+  > pre:last-child
+  code::after,
+.dark
+  :where(.aui-md-streaming-text[data-status="running"])
+  > :where(:is(ol, ul):last-child)
+  > :where(li:last-child:not(:has(* > li)))::after,
+.dark
+  :where(.aui-md-streaming-text[data-status="running"])
+  > :where(:is(ol, ul):last-child)
+  > :where(li:last-child)
+  > :where(:is(ol, ul):last-child)
+  > :where(li:last-child:not(:has(* > li)))::after,
+.dark
+  :where(.aui-md-streaming-text[data-status="running"])
+  > :where(:is(ol, ul):last-child)
+  > :where(li:last-child)
+  > :where(:is(ol, ul):last-child)
+  > :where(li:last-child)
+  > :where(:is(ol, ul):last-child)
+  > :where(li:last-child)::after {
+  background-color: #60a5fa;
+}
