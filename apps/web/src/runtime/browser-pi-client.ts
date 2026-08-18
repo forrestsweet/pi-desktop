@@ -12,7 +12,8 @@ import type {
   StreamFn,
 } from "@earendil-works/pi-agent-core";
 import { streamSimple as streamOpenAICompletions } from "@earendil-works/pi-ai/api/openai-completions";
-import type { Model, Models } from "@earendil-works/pi-ai";
+import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
+import type { Api, Model, Models } from "@earendil-works/pi-ai";
 import type {
   PiClient,
   PiClientEvent,
@@ -30,6 +31,12 @@ import type { PiFileReference, PiSlashCommand } from "@pi-desktop/contracts";
 import { i18n } from "@pi-desktop/desktop-ui/i18n";
 
 import { BrowserResources } from "./browser-resources";
+import {
+  browserBuiltinProviders,
+  getBrowserBuiltinModel,
+  getBrowserBuiltinProvider,
+  isBrowserBuiltinModel,
+} from "./browser-models";
 import { browserToolSystemPrompt, createBrowserTools } from "./browser-tools";
 import { BrowserWorkspace } from "./browser-workspace";
 
@@ -43,9 +50,24 @@ const ACTIVE_CONNECTION_KEY = "pi-web-active-connection";
 export type BrowserPiConnection = {
   apiKey: string;
   baseUrl: string;
+  custom: boolean;
   modelId: string;
   provider: string;
   supportsThinking: boolean;
+};
+
+const defaultConnection = (): BrowserPiConnection => {
+  const provider = browserBuiltinProviders.find((candidate) => candidate.id === "openai")
+    ?? browserBuiltinProviders[0];
+  const model = provider?.models[0];
+  return {
+    apiKey: "",
+    baseUrl: provider?.baseUrl ?? "",
+    custom: false,
+    modelId: model?.id ?? "",
+    provider: provider?.id ?? "openai",
+    supportsThinking: model?.supportsThinking ?? false,
+  };
 };
 
 type StoredThread = {
@@ -141,36 +163,81 @@ const deleteStoredThread = async (threadId: string): Promise<void> => {
 
 const readConnection = (): BrowserPiConnection => {
   const value = window.localStorage.getItem(CONNECTION_KEY);
-  if (!value) {
-    return { apiKey: "", baseUrl: "", modelId: "", provider: "openai", supportsThinking: false };
-  }
-  const parsed = JSON.parse(value) as Partial<BrowserPiConnection>;
+  const parsed = value
+    ? JSON.parse(value) as Partial<BrowserPiConnection>
+    : defaultConnection();
+  const providerId = typeof parsed.provider === "string"
+    ? parsed.provider
+    : "openai";
+  const builtin = browserBuiltinProviders.find((provider) => provider.id === providerId);
+  const baseUrl = typeof parsed.baseUrl === "string" && parsed.baseUrl
+    ? parsed.baseUrl
+    : builtin?.baseUrl ?? "";
+  const modelId = typeof parsed.modelId === "string" && parsed.modelId
+    ? parsed.modelId
+    : builtin?.models[0]?.id ?? "";
+  const model = builtin?.models.find((candidate) => candidate.id === modelId);
+  const custom = typeof parsed.custom === "boolean"
+    ? parsed.custom
+    : !builtin || baseUrl !== builtin.baseUrl;
   return {
     apiKey: typeof parsed.apiKey === "string" ? parsed.apiKey : "",
-    baseUrl: typeof parsed.baseUrl === "string" ? parsed.baseUrl : "",
-    modelId: typeof parsed.modelId === "string" ? parsed.modelId : "",
-    provider: typeof parsed.provider === "string" ? parsed.provider : "openai",
-    supportsThinking: parsed.supportsThinking === true,
+    baseUrl,
+    custom,
+    modelId,
+    provider: providerId,
+    supportsThinking: custom
+      ? parsed.supportsThinking === true
+      : model?.supportsThinking ?? false,
   };
 };
 
 const readConnections = (): BrowserPiConnection[] => {
   const value = window.localStorage.getItem(CONNECTIONS_KEY);
-  if (!value) return [readConnection()];
+  if (!value) {
+    return window.localStorage.getItem(CONNECTION_KEY)
+      ? [readConnection()].filter((connection) => connection.apiKey.trim())
+      : [];
+  }
   const parsed = JSON.parse(value) as Partial<BrowserPiConnection>[];
-  return parsed.map((connection) => ({
-    apiKey: typeof connection.apiKey === "string" ? connection.apiKey : "",
-    baseUrl: typeof connection.baseUrl === "string" ? connection.baseUrl : "",
-    modelId: typeof connection.modelId === "string" ? connection.modelId : "",
-    provider: typeof connection.provider === "string" ? connection.provider : "openai",
-    supportsThinking: connection.supportsThinking === true,
-  }));
+  return parsed.map((connection) => {
+    const providerId = typeof connection.provider === "string"
+      ? connection.provider
+      : "openai";
+    const builtin = browserBuiltinProviders.find((provider) => provider.id === providerId);
+    const baseUrl = typeof connection.baseUrl === "string" && connection.baseUrl
+      ? connection.baseUrl
+      : builtin?.baseUrl ?? "";
+    const modelId = typeof connection.modelId === "string" && connection.modelId
+      ? connection.modelId
+      : builtin?.models[0]?.id ?? "";
+    const custom = typeof connection.custom === "boolean"
+      ? connection.custom
+      : !builtin || baseUrl !== builtin.baseUrl;
+    return {
+      apiKey: typeof connection.apiKey === "string" ? connection.apiKey : "",
+      baseUrl,
+      custom,
+      modelId,
+      provider: providerId,
+      supportsThinking: custom
+        ? connection.supportsThinking === true
+        : builtin?.models.find((model) => model.id === modelId)?.supportsThinking ?? false,
+    };
+  }).filter((connection) =>
+    Boolean(
+      connection.apiKey.trim() &&
+      connection.baseUrl.trim() &&
+      connection.modelId.trim() &&
+      connection.provider.trim(),
+    ));
 };
 
 const withoutApiKey = (
   connection: BrowserPiConnection,
 ): Omit<BrowserPiConnection, "apiKey"> => ({
   baseUrl: connection.baseUrl,
+  custom: connection.custom,
   modelId: connection.modelId,
   provider: connection.provider,
   supportsThinking: connection.supportsThinking,
@@ -178,23 +245,29 @@ const withoutApiKey = (
 
 const createModel = (
   config: Omit<BrowserPiConnection, "apiKey">,
-): Model<"openai-completions"> => ({
-  api: "openai-completions",
-  baseUrl: config.baseUrl.replace(/\/$/, ""),
-  contextWindow: 128_000,
-  cost: {
-    cacheRead: 0,
-    cacheWrite: 0,
-    input: 0,
-    output: 0,
-  },
-  id: config.modelId,
-  input: ["text", "image"],
-  maxTokens: 16_384,
-  name: config.modelId,
-  provider: config.provider,
-  reasoning: config.supportsThinking,
-});
+): Model<Api> => {
+  const builtin = !config.custom
+    ? getBrowserBuiltinModel(config.provider, config.modelId)
+    : undefined;
+  if (builtin) return builtin;
+  return {
+    api: "openai-completions",
+    baseUrl: config.baseUrl.replace(/\/$/, ""),
+    contextWindow: 128_000,
+    cost: {
+      cacheRead: 0,
+      cacheWrite: 0,
+      input: 0,
+      output: 0,
+    },
+    id: config.modelId,
+    input: ["text", "image"],
+    maxTokens: 16_384,
+    name: config.modelId,
+    provider: config.provider,
+    reasoning: config.supportsThinking,
+  };
+};
 
 const isConnectionReady = (connection: BrowserPiConnection) =>
   Boolean(
@@ -204,12 +277,20 @@ const isConnectionReady = (connection: BrowserPiConnection) =>
       connection.provider.trim(),
   );
 
-const streamBrowserModel: StreamFn = (model, context, options) =>
-  streamOpenAICompletions(
+const streamBrowserModel: StreamFn = (model, context, options) => {
+  const provider = getBrowserBuiltinProvider(model.provider);
+  if (provider && isBrowserBuiltinModel(model)) {
+    return (provider.streamSimple as StreamFn)(model, context, {
+      ...options,
+      maxRetries: 2,
+    });
+  }
+  return streamOpenAICompletions(
     model as Model<"openai-completions">,
     context,
     { ...options, maxRetries: 2 },
   );
+};
 
 const toStoredThread = (thread: LiveThread): StoredThread => ({
   archived: thread.archived,
@@ -286,7 +367,7 @@ export class BrowserPiClient implements PiClient {
   }
 
   getConnection(): BrowserPiConnection {
-    return { ...(this.connections[this.activeConnection] ?? readConnection()) };
+    return { ...(this.connections[this.activeConnection] ?? defaultConnection()) };
   }
 
   getConnections(): BrowserPiConnection[] {
@@ -302,38 +383,90 @@ export class BrowserPiClient implements PiClient {
     this.activeConnection = Math.min(Math.max(active, 0), Math.max(0, this.connections.length - 1));
     window.localStorage.setItem(CONNECTIONS_KEY, JSON.stringify(this.connections));
     window.localStorage.setItem(ACTIVE_CONNECTION_KEY, String(this.activeConnection));
-    const connection = this.getConnection();
-    window.localStorage.setItem(CONNECTION_KEY, JSON.stringify(connection));
+    if (this.connections.length > 0) {
+      window.localStorage.setItem(CONNECTION_KEY, JSON.stringify(this.getConnection()));
+    } else {
+      window.localStorage.removeItem(CONNECTION_KEY);
+    }
   }
 
   selectDefaultModel(provider: string, modelId: string): void {
     const index = this.connections.findIndex(
-      (connection) => connection.provider === provider && connection.modelId === modelId,
+      (connection) =>
+        connection.provider === provider &&
+        (!connection.custom || connection.modelId === modelId),
     );
     if (index < 0) return;
-    this.activeConnection = index;
-    window.localStorage.setItem(ACTIVE_CONNECTION_KEY, String(index));
+    const connection = this.connections[index]!;
+    const model = connection.custom
+      ? undefined
+      : getBrowserBuiltinModel(provider, modelId);
+    const next = this.connections.map((candidate, candidateIndex) =>
+      candidateIndex === index
+        ? {
+            ...candidate,
+            modelId,
+            supportsThinking: model
+              ? getSupportedThinkingLevels(model).length > 1
+              : candidate.supportsThinking,
+          }
+        : candidate);
+    this.updateConnections(next, index);
   }
 
   updateConnection(connection: BrowserPiConnection): void {
     this.updateConnections([connection]);
   }
 
-  private connectionFor(config: Pick<BrowserPiConnection, "modelId" | "provider">): BrowserPiConnection | undefined {
+  private connectionFor(config: {
+    custom?: boolean;
+    modelId: string;
+    provider: string;
+  }): BrowserPiConnection | undefined {
     return this.connections.find(
-      (connection) => connection.provider === config.provider && connection.modelId === config.modelId,
+      (connection) =>
+        connection.provider === config.provider &&
+        (connection.custom
+          ? config.custom !== false && connection.modelId === config.modelId
+          : config.custom !== true),
     );
   }
 
   private async restore(): Promise<void> {
     for (const stored of await readStoredThreads()) {
-      const configured = this.connectionFor(stored.config);
+      const storedConfig = stored.config as Partial<BrowserPiConnection> & {
+        modelId: string;
+        provider: string;
+      };
+      const provider = browserBuiltinProviders.find(
+        (candidate) => candidate.id === storedConfig.provider,
+      );
+      const custom = typeof storedConfig.custom === "boolean"
+        ? storedConfig.custom
+        : !provider || (
+          typeof storedConfig.baseUrl === "string" &&
+          storedConfig.baseUrl !== provider.baseUrl
+        );
+      const model = !custom
+        ? getBrowserBuiltinModel(storedConfig.provider, storedConfig.modelId)
+        : undefined;
+      const configured = this.connectionFor({
+        custom,
+        modelId: storedConfig.modelId,
+        provider: storedConfig.provider,
+      });
+      const config: Omit<BrowserPiConnection, "apiKey"> = {
+        baseUrl: storedConfig.baseUrl ?? provider?.baseUrl ?? "",
+        custom,
+        modelId: storedConfig.modelId,
+        provider: storedConfig.provider,
+        supportsThinking: model
+          ? getSupportedThinkingLevels(model).length > 1
+          : storedConfig.supportsThinking ?? configured?.supportsThinking ?? false,
+      };
       this.threads.set(stored.id, {
         ...stored,
-        config: {
-          ...stored.config,
-          supportsThinking: stored.config.supportsThinking ?? configured?.supportsThinking ?? false,
-        },
+        config,
         followUp: [],
         listeners: new Set(),
         seq: 0,
@@ -576,11 +709,28 @@ export class BrowserPiClient implements PiClient {
       return this.compactThread(thread.id, undefined, "threshold").then(() =>
         this.startRun(thread, input));
     }
-    const connection = this.connectionFor(thread.config) ?? this.getConnection();
-    if (!isConnectionReady(connection)) {
+    const connection = this.connectionFor(thread.config);
+    if (!connection || !isConnectionReady(connection)) {
       throw new Error(i18n.t("web.errors.connectionRequired"));
     }
-    thread.config = withoutApiKey(connection);
+    if (connection.custom) {
+      thread.config = withoutApiKey(connection);
+    } else {
+      const model = getBrowserBuiltinModel(
+        connection.provider,
+        thread.config.modelId,
+      );
+      if (!model) {
+        throw new Error(i18n.t("web.errors.modelUnavailable", {
+          model: `${thread.config.provider}/${thread.config.modelId}`,
+        }));
+      }
+      thread.config = {
+        ...withoutApiKey(connection),
+        modelId: model.id,
+        supportsThinking: getSupportedThinkingLevels(model).length > 1,
+      };
+    }
     if (thread.agent) {
       thread.agent.state.model = createModel(thread.config);
       thread.agent.state.systemPrompt = [browserToolSystemPrompt, this.resources.systemPrompt()]
@@ -721,17 +871,33 @@ export class BrowserPiClient implements PiClient {
   }
 
   async getAvailableModels(): Promise<PiModelInfo[]> {
-    return this.connections
-      .filter((connection) => connection.modelId && connection.provider)
-      .map((connection) => ({
-        ...(connection.supportsThinking
-          ? { availableThinkingLevels: ["off", "minimal", "low", "medium", "high"] as PiThinkingLevel[] }
-          : { availableThinkingLevels: ["off"] as PiThinkingLevel[] }),
-        modelId: connection.modelId,
-        name: connection.modelId,
-        provider: connection.provider,
-        supportsThinking: connection.supportsThinking,
-      }));
+    const models = this.connections.flatMap((connection): PiModelInfo[] => {
+      if (connection.custom) {
+        return [{
+          availableThinkingLevels: connection.supportsThinking
+            ? ["off", "minimal", "low", "medium", "high"] as PiThinkingLevel[]
+            : ["off"] as PiThinkingLevel[],
+          modelId: connection.modelId,
+          name: connection.modelId,
+          provider: connection.provider,
+          supportsThinking: connection.supportsThinking,
+        }];
+      }
+      const provider = getBrowserBuiltinProvider(connection.provider);
+      return provider?.getModels().map((model) => {
+        const levels = getSupportedThinkingLevels(model) as PiThinkingLevel[];
+        return {
+          availableThinkingLevels: levels,
+          modelId: model.id,
+          name: model.name,
+          provider: model.provider,
+          supportsThinking: levels.length > 1,
+        };
+      }) ?? [];
+    });
+    return [...new Map(
+      models.map((model) => [`${model.provider}\u0000${model.modelId}`, model]),
+    ).values()];
   }
 
   async setModel(
@@ -746,8 +912,20 @@ export class BrowserPiClient implements PiClient {
         model: `${input.provider}/${input.modelId}`,
       }));
     }
+    const model = connection.custom
+      ? undefined
+      : getBrowserBuiltinModel(input.provider, input.modelId);
+    if (!connection.custom && !model) {
+      throw new Error(i18n.t("web.errors.modelUnavailable", {
+        model: `${input.provider}/${input.modelId}`,
+      }));
+    }
     thread.config = {
       ...withoutApiKey(connection),
+      modelId: input.modelId,
+      supportsThinking: model
+        ? getSupportedThinkingLevels(model).length > 1
+        : connection.supportsThinking,
     };
     if (thread.agent) thread.agent.state.model = createModel(thread.config);
     await writeStoredThread(toStoredThread(thread));
@@ -808,14 +986,17 @@ export class BrowserPiClient implements PiClient {
     if (!connection?.apiKey) throw new Error(i18n.t("web.errors.sessionApiKeyRequired"));
     const models = {
       completeSimple: async (
-        requestModel: Model<"openai-completions">,
-        context: Parameters<typeof streamOpenAICompletions>[1],
-        options?: Parameters<typeof streamOpenAICompletions>[2],
-      ) => streamOpenAICompletions(requestModel, context, {
-        ...options,
-        apiKey: connection.apiKey,
-        maxRetries: 2,
-      }).result(),
+        requestModel: Model<Api>,
+        context: Parameters<StreamFn>[1],
+        options?: Parameters<StreamFn>[2],
+      ) => {
+        const stream = await streamBrowserModel(requestModel, context, {
+          ...options,
+          apiKey: connection.apiKey,
+          maxRetries: 2,
+        });
+        return stream.result();
+      },
     } as unknown as Models;
 
     this.emit(thread, { reason, type: "compaction_start" });

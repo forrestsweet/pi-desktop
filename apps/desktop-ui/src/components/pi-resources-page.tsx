@@ -61,18 +61,18 @@ const groupResources = (resources: readonly PiResourceInfo[]) => {
 };
 
 export const PiResourcesPage: FC<{
-  onAddProject: () => void;
-  onProjectChange: (projectPath: string | null) => void;
-  projectPath: string | null;
-  projectPaths: readonly string[];
-  switchingProjectPath: string | null | undefined;
+  onAddProject?: () => void;
+  onProjectChange?: (projectPath: string | null) => void;
+  projectPath?: string | null;
+  projectPaths?: readonly string[];
+  switchingProjectPath?: string | null;
   source?: PiResourcesSource;
   workspacePath: string;
 }> = ({
-  onAddProject,
-  onProjectChange,
-  projectPath,
-  projectPaths,
+  onAddProject = () => undefined,
+  onProjectChange = () => undefined,
+  projectPath = null,
+  projectPaths = [],
   switchingProjectPath,
   source,
   workspacePath,

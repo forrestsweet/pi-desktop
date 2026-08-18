@@ -159,6 +159,8 @@ export type ThreadProps = {
   platform?: "browser" | "desktop";
   SessionActions?: ComponentType<{ title: string; workspacePath: string }>;
   switchingWorkspacePath: string | null | undefined;
+  workspaceDisplayName?: string | null;
+  workspacePresentation?: "folder" | "project";
   WorkspacePicker?: ComponentType;
 };
 
@@ -417,7 +419,7 @@ const EmptyThread: FC<ThreadProps> = (props) => {
       </div>
       <ThreadPrimitive.ViewportFooter className="flex flex-col gap-4 overflow-visible">
         <PiQueue client={props.client} />
-        <Composer {...props} showWorkspacePicker />
+        <Composer {...props} showWorkspacePicker={props.platform !== "browser"} />
       </ThreadPrimitive.ViewportFooter>
     </div>
   );
@@ -830,6 +832,8 @@ const Composer: FC<ThreadProps & {
   platform,
   showWorkspacePicker,
   switchingWorkspacePath,
+  workspaceDisplayName,
+  workspacePresentation,
   WorkspacePicker,
 }) => {
   const { t } = useTranslation();
@@ -948,8 +952,11 @@ const Composer: FC<ThreadProps & {
             onSend={() => bash.execute(aui.thread.composer().getState().text)}
             onSelectWorkspace={onSelectWorkspace}
             pendingModel={pendingModel}
+            showAttachmentButton={platform !== "browser"}
             showWorkspacePicker={showWorkspacePicker}
             switchingWorkspacePath={switchingWorkspacePath}
+            workspaceDisplayName={workspaceDisplayName}
+            workspacePresentation={workspacePresentation}
             WorkspacePicker={WorkspacePicker}
             workspacePath={workspacePath}
           />
@@ -979,7 +986,9 @@ const Composer: FC<ThreadProps & {
         />
         <ComposerTriggerPopover
           adapter={files.adapter}
-          aria-label={t("files.picker")}
+          aria-label={t(
+            workspacePresentation === "folder" ? "web.folderFiles" : "files.picker",
+          )}
           backLabel={t("common.back")}
           char="@"
           className="inset-x-0 max-h-[min(22rem,50vh)] w-auto overflow-y-auto"
@@ -989,7 +998,9 @@ const Composer: FC<ThreadProps & {
           fallbackIcon={FileIcon}
           iconMap={{ file: FileIcon, folder: FolderOpenIcon }}
           isLoading={files.isLoading}
-          loadingLabel={t("files.loading")}
+          loadingLabel={t(
+            workspacePresentation === "folder" ? "web.searchingFolderFiles" : "files.loading",
+          )}
         />
         {commandError || bash.error ? (
           <Button
@@ -1030,9 +1041,12 @@ const ComposerActions: FC<{
   onSend: () => boolean;
   onSelectWorkspace: (workspacePath: string | null) => void;
   pendingModel: PendingPiModel | null;
+  showAttachmentButton: boolean;
   showWorkspacePicker: boolean;
   switchingWorkspacePath: string | null | undefined;
+  workspaceDisplayName?: string | null;
   workspacePath: string;
+  workspacePresentation?: "folder" | "project";
   WorkspacePicker?: ComponentType;
 }> = ({
   bootstrap,
@@ -1045,9 +1059,12 @@ const ComposerActions: FC<{
   onSend,
   onSelectWorkspace,
   pendingModel,
+  showAttachmentButton,
   showWorkspacePicker,
   switchingWorkspacePath,
+  workspaceDisplayName,
   workspacePath,
+  workspacePresentation = "project",
   WorkspacePicker: WorkspacePickerOverride,
 }) => {
   const { t } = useTranslation();
@@ -1127,10 +1144,12 @@ const ComposerActions: FC<{
               onChooseWorkspace={onChooseWorkspace}
               onSelectWorkspace={onSelectWorkspace}
               switchingWorkspacePath={switchingWorkspacePath}
+              workspaceDisplayName={workspaceDisplayName}
+              workspacePresentation={workspacePresentation}
             />
           )
         ) : null}
-        <ComposerAddAttachment />
+        {showAttachmentButton ? <ComposerAddAttachment /> : null}
       </div>
       <div className="flex h-7 min-w-0 items-center gap-1.5">
         {contextUsage?.tokens !== null && contextUsage?.tokens !== undefined ? (
@@ -1259,17 +1278,29 @@ const WorkspacePicker: FC<{
   onChooseWorkspace: () => void;
   onSelectWorkspace: (workspacePath: string | null) => void;
   switchingWorkspacePath: string | null | undefined;
+  workspaceDisplayName?: string | null;
+  workspacePresentation: "folder" | "project";
 }> = ({
   bootstrap,
   onChooseWorkspace,
   onSelectWorkspace,
   switchingWorkspacePath,
+  workspaceDisplayName,
+  workspacePresentation,
 }) => {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
-  const project = bootstrap.workspacePath
-    ? getWorkspaceName(bootstrap.workspacePath)
-    : t("workspace.none");
+  const selectedName = workspacePresentation === "folder"
+    ? workspaceDisplayName
+    : bootstrap.workspacePath
+      ? getWorkspaceName(bootstrap.workspacePath)
+      : null;
+  const label = selectedName ?? t(
+    workspacePresentation === "folder" ? "web.noFolder" : "workspace.none",
+  );
+  const changeLabel = workspacePresentation === "folder"
+    ? t("web.changeFolder", { folder: label })
+    : t("workspace.changeProject", { project: label });
 
   return (
     <Popover onOpenChange={setOpen} open={open}>
@@ -1277,21 +1308,23 @@ const WorkspacePicker: FC<{
         disabled={switchingWorkspacePath !== undefined}
         render={
           <Button
-            aria-label={t("workspace.changeProject", { project })}
+            aria-label={changeLabel}
             className="max-w-48 px-2"
             size="sm"
-            title={t("workspace.changeProject", { project })}
+            title={changeLabel}
             type="button"
             variant="ghost"
           />
         }
       >
         <FolderIcon />
-        <span className="truncate">{project}</span>
+        <span className="truncate">{label}</span>
         <ChevronDownIcon className="text-muted-foreground" />
       </PopoverTrigger>
       <PopoverContent align="start" className="w-72 gap-1 p-1" side="top">
-        <PopoverTitle className="sr-only">{t("workspace.select")}</PopoverTitle>
+        <PopoverTitle className="sr-only">
+          {t(workspacePresentation === "folder" ? "web.selectFolder" : "workspace.select")}
+        </PopoverTitle>
         <div className="flex flex-col p-1">
           <Button
             className="h-8 w-full justify-start gap-2 px-2.5"
@@ -1304,8 +1337,10 @@ const WorkspacePicker: FC<{
             variant="ghost"
           >
             <FolderXIcon />
-            <span className="min-w-0 flex-1 truncate text-left">{t("workspace.none")}</span>
-            {bootstrap.workspacePath === null ? <CheckIcon /> : null}
+            <span className="min-w-0 flex-1 truncate text-left">
+              {t(workspacePresentation === "folder" ? "web.noFolder" : "workspace.none")}
+            </span>
+            {selectedName === null || selectedName === undefined ? <CheckIcon /> : null}
           </Button>
           {bootstrap.recentWorkspacePaths.map((workspacePath) => {
             const active = workspacePath === bootstrap.workspacePath;
@@ -1341,7 +1376,7 @@ const WorkspacePicker: FC<{
             variant="ghost"
           >
             <PlusIcon />
-            {t("workspace.add")}
+            {t(workspacePresentation === "folder" ? "web.openFolder" : "workspace.add")}
           </Button>
         </div>
       </PopoverContent>

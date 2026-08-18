@@ -40,7 +40,7 @@ export const createBrowserTools = (
   resources: BrowserResources,
 ): AgentTool[] => {
   const lsSchema = Type.Object({
-    path: Type.Optional(Type.String({ description: "Directory to list (default: project root)" })),
+    path: Type.Optional(Type.String({ description: "Directory to list (default: selected folder root)" })),
     limit: Type.Optional(Type.Number({ description: "Maximum number of entries" })),
   });
   const ls: AgentTool<typeof lsSchema> = {
@@ -68,7 +68,7 @@ export const createBrowserTools = (
     limit: Type.Optional(Type.Number({ description: "Maximum number of results" })),
   });
   const find: AgentTool<typeof findSchema> = {
-    description: "Find files by glob pattern in the selected project. Skips .git and node_modules directories.",
+    description: "Find files by glob pattern in the selected folder. Skips .git and node_modules directories.",
     execute: async (_id, { pattern, path = "/", limit = 1000 }) => {
       const root = String(path).replace(/^\/+|\/+$/g, "");
       const expression = globExpression(String(pattern));
@@ -100,7 +100,7 @@ export const createBrowserTools = (
     limit: Type.Optional(Type.Number({ description: "Maximum output lines" })),
   });
   const grep: AgentTool<typeof grepSchema> = {
-    description: "Search text file contents for a regular expression or literal string in the selected project.",
+    description: "Search text file contents for a regular expression or literal string in the selected folder.",
     execute: async (_id, args, signal) => {
       const limit = Number(args.limit ?? 100);
       const context = Math.max(0, Number(args.context ?? 0));
@@ -177,7 +177,7 @@ Available tools:
 - find: Find files by glob pattern
 - grep: Search file contents for patterns
 
-In addition to the tools above, you may have access to other custom tools depending on the project.
+In addition to the tools above, you may have access to other custom tools depending on the selected folder.
 
 Guidelines:
 - Use read to examine files instead of cat or sed.

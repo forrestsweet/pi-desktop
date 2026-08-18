@@ -29,6 +29,7 @@ import { useEffect, useMemo, useState, type FC } from "react";
 import { useTranslation } from "react-i18next";
 
 import { BrowserPiClient } from "~/runtime/browser-pi-client";
+import { browserBuiltinProviders } from "~/runtime/browser-models";
 
 type PiWebView = "chat" | "resources" | "settings";
 
@@ -88,8 +89,6 @@ export default function App() {
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
   const [modelRevision, setModelRevision] = useState(0);
   const [workspaceRevision, setWorkspaceRevision] = useState(0);
-  const [expandedProjectPaths, setExpandedProjectPaths] =
-    useState<ReadonlySet<string>>(() => new Set());
   const [pendingModel, setPendingModel] = useState(() => {
     const connection = client.getConnection();
     return connection.modelId
@@ -132,6 +131,7 @@ export default function App() {
     load: () => ({
       active: client.getActiveConnectionIndex(),
       connections: client.getConnections(),
+      providers: browserBuiltinProviders,
     }),
     save: (connections, active) => {
       client.updateConnections(connections, active);
@@ -170,26 +170,16 @@ export default function App() {
   );
 
   void workspaceRevision;
-  const projectPath = client.workspace.name ? `/${client.workspace.name}` : null;
   const bootstrap: PiDesktopBootstrap = {
     defaultWorkspacePath: "browser",
     effectiveWorkspacePath: "browser",
     pinnedThreadIds: [],
     recentWorkspacePaths: [],
-    workspacePath: projectPath,
+    workspacePath: null,
   };
 
   const chooseWorkspace = () => {
     void client.workspace.choose().catch((reason: unknown) =>
-      setRuntimeError(reason instanceof Error ? reason.message : String(reason)));
-  };
-
-  const importSession = () => {
-    void client.importThread().then((threadId) => {
-      if (!threadId) return;
-      setView("chat");
-      return runtime.threads.switchToThread(threadId);
-    }).catch((reason: unknown) =>
       setRuntimeError(reason instanceof Error ? reason.message : String(reason)));
   };
 
@@ -209,11 +199,8 @@ export default function App() {
               activeView={view}
               bootstrap={bootstrap}
               client={client}
-              expandedProjectPaths={expandedProjectPaths}
               onChooseWorkspace={chooseWorkspace}
               onError={setRuntimeError}
-              onExpandedProjectPathsChange={setExpandedProjectPaths}
-              onImportSession={importSession}
               onOpenChat={() => setView("chat")}
               onOpenExtensions={() => undefined}
               onOpenResources={() => setView("resources")}
@@ -226,6 +213,7 @@ export default function App() {
               showArchived
               showExtensions={false}
               showPin={false}
+              showProjects={false}
               switchingWorkspacePath={undefined}
             />
           )}
@@ -244,21 +232,23 @@ export default function App() {
                 setPendingModel(model);
               }}
               onSelectWorkspace={(workspacePath) => {
-                if (workspacePath !== null) chooseWorkspace();
+                if (workspacePath === null) {
+                  void client.workspace.clear().catch((reason: unknown) =>
+                    setRuntimeError(reason instanceof Error ? reason.message : String(reason)));
+                } else {
+                  chooseWorkspace();
+                }
               }}
               pendingModel={pendingModel}
               platform="browser"
               SessionActions={SessionActions}
               switchingWorkspacePath={undefined}
+              workspaceDisplayName={client.workspace.name}
+              workspacePresentation="folder"
             />
           ) : view === "resources" ? (
             <PiResourcesPage
-              onAddProject={chooseWorkspace}
-              onProjectChange={() => undefined}
-              projectPath={projectPath}
-              projectPaths={projectPath ? [projectPath] : []}
               source={resourcesSource}
-              switchingProjectPath={undefined}
               workspacePath="browser"
             />
           ) : (

@@ -40,7 +40,6 @@ import {
   SettingsIcon,
   SquarePenIcon,
   Trash2Icon,
-  UploadIcon,
   XIcon,
 } from "lucide-react";
 import {
@@ -79,6 +78,8 @@ type WorkspaceGroup = {
   workspacePath: string;
 };
 
+const EMPTY_EXPANDED_WORKSPACE_PATHS: ReadonlySet<string> = new Set();
+
 type CatalogThread = {
   metadata: PiThreadMetadata;
   selection: string | null;
@@ -92,15 +93,14 @@ export const ThreadList: FC<{
   activeView: "chat" | "extensions" | "resources";
   bootstrap: PiDesktopBootstrap;
   client: PiClient;
-  expandedProjectPaths: ReadonlySet<string>;
+  expandedProjectPaths?: ReadonlySet<string>;
   onChooseWorkspace: () => void;
   onError: (message: string) => void;
-  onExpandedProjectPathsChange: (paths: ReadonlySet<string>) => void;
+  onExpandedProjectPathsChange?: (paths: ReadonlySet<string>) => void;
   onOpenChat: () => void;
   onOpenExtensions: () => void;
   onOpenSettings: () => void;
   onOpenResources: () => void;
-  onImportSession?: () => void;
   onPinnedChange: (threadId: string, pinned: boolean) => void;
   onSelectWorkspace: (
     workspacePath: string | null,
@@ -110,25 +110,26 @@ export const ThreadList: FC<{
   showArchived?: boolean;
   showExtensions?: boolean;
   showPin?: boolean;
+  showProjects?: boolean;
 }> = ({
   activeView,
   bootstrap,
   client,
-  expandedProjectPaths,
+  expandedProjectPaths = EMPTY_EXPANDED_WORKSPACE_PATHS,
   onChooseWorkspace,
   onError,
-  onExpandedProjectPathsChange,
+  onExpandedProjectPathsChange = () => undefined,
   onOpenChat,
   onOpenExtensions,
   onOpenSettings,
   onOpenResources,
-  onImportSession,
   onPinnedChange,
   onSelectWorkspace,
   switchingWorkspacePath,
   showArchived = false,
   showExtensions = true,
   showPin = true,
+  showProjects = true,
 }) => {
   const { t } = useTranslation();
   const aui = useAui();
@@ -409,17 +410,6 @@ export const ThreadList: FC<{
             <span className="whitespace-nowrap leading-5">{t("threadList.packages")}</span>
           </Button>
         ) : null}
-        {onImportSession ? (
-          <Button
-            className={primaryActionClass}
-            onClick={onImportSession}
-            type="button"
-            variant="ghost"
-          >
-            <SidebarPrimaryIcon><UploadIcon /></SidebarPrimaryIcon>
-            <span className="whitespace-nowrap leading-5">{t("sessionActions.importJsonl")}</span>
-          </Button>
-        ) : null}
       </div>
 
       <div className="flex min-h-0 w-full min-w-0 flex-1 flex-col px-2 pb-2">
@@ -432,24 +422,25 @@ export const ThreadList: FC<{
             </SidebarSection>
           ) : null}
 
-          <SidebarSection
-            action={
-              <Button
-                aria-label={t("workspace.add")}
-                className={sidebarIconButtonClass}
-                onClick={onChooseWorkspace}
-                size="icon-xs"
-                title={t("workspace.add")}
-                type="button"
-                variant="ghost"
-              >
-                <PlusIcon />
-              </Button>
-            }
-            label={t("workspace.projects")}
-          >
-            <div className="flex flex-col">
-              {groups.map((group) => {
+          {showProjects ? (
+            <SidebarSection
+              action={
+                <Button
+                  aria-label={t("workspace.add")}
+                  className={sidebarIconButtonClass}
+                  onClick={onChooseWorkspace}
+                  size="icon-xs"
+                  title={t("workspace.add")}
+                  type="button"
+                  variant="ghost"
+                >
+                  <PlusIcon />
+                </Button>
+              }
+              label={t("workspace.projects")}
+            >
+              <div className="flex flex-col">
+                {groups.map((group) => {
                 const expanded = expandedProjectPaths.has(group.key);
                 const switching = group.selection === switchingWorkspacePath;
                 const visibleThreads = group.threads.filter(
@@ -524,9 +515,10 @@ export const ThreadList: FC<{
                     ) : null}
                   </div>
                 );
-              })}
-            </div>
-          </SidebarSection>
+                })}
+              </div>
+            </SidebarSection>
+          ) : null}
 
           {recentThreads.length > 0 || defaultWorkspaceRuntimeOnlyThreads.length > 0 ? (
             <SidebarSection

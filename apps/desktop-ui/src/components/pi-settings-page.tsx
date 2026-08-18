@@ -26,6 +26,7 @@ import type {
 } from "@pi-desktop/contracts";
 import {
   ArrowLeftIcon,
+  CheckIcon,
   SettingsIcon,
   ExternalLinkIcon,
   KeyRoundIcon,
@@ -55,15 +56,28 @@ export type PiSettingsSection = "general" | "appearance" | "providers";
 export type PiModelConnection = {
   apiKey: string;
   baseUrl: string;
+  custom: boolean;
   modelId: string;
   provider: string;
   supportsThinking: boolean;
+};
+
+export type PiModelProviderDefinition = {
+  baseUrl: string;
+  id: string;
+  models: readonly {
+    id: string;
+    name: string;
+    supportsThinking: boolean;
+  }[];
+  name: string;
 };
 
 export type PiModelConnectionSettings = {
   load: () => {
     active: number;
     connections: readonly PiModelConnection[];
+    providers: readonly PiModelProviderDefinition[];
   };
   save: (connections: readonly PiModelConnection[], active: number) => void;
 };
@@ -185,6 +199,7 @@ export const PiSettingsPage: FC<{
 const emptyModelConnection = (): PiModelConnection => ({
   apiKey: "",
   baseUrl: "https://api.openai.com/v1",
+  custom: true,
   modelId: "",
   provider: "openai",
   supportsThinking: false,
@@ -195,133 +210,351 @@ const ModelConnectionSettings: FC<{
 }> = ({ settings }) => {
   const { t } = useTranslation();
   const initial = settings.load();
+  const providers = initial.providers;
   const [connections, setConnections] = useState<PiModelConnection[]>(() =>
     initial.connections.map((connection) => ({ ...connection })),
   );
   const [active, setActive] = useState(initial.active);
-  const [saved, setSaved] = useState(false);
+  const [editingIndex, setEditingIndex] = useState<number | null>(null);
+  const [draft, setDraft] = useState<PiModelConnection | null>(null);
 
-  const update = (
-    index: number,
-    key: keyof PiModelConnection,
-    value: boolean | string,
+  const persist = (
+    nextConnections: readonly PiModelConnection[],
+    nextActive: number,
   ) => {
-    setSaved(false);
-    setConnections((current) => current.map((connection, candidate) =>
-      candidate === index ? { ...connection, [key]: value } : connection));
+    setConnections(nextConnections.map((connection) => ({ ...connection })));
+    setActive(nextActive);
+    settings.save(nextConnections, nextActive);
   };
 
-  const save = () => {
-    const normalized = connections.map((connection) => ({
-      ...connection,
-      apiKey: connection.apiKey.trim(),
-      baseUrl: connection.baseUrl.trim(),
-      modelId: connection.modelId.trim(),
-      provider: connection.provider.trim(),
-    }));
-    settings.save(normalized, active);
-    setConnections(normalized);
-    setSaved(true);
+  const edit = (index: number) => {
+    setEditingIndex(index);
+    setDraft({ ...connections[index]! });
   };
+
+  const configureProvider = (provider: PiModelProviderDefinition) => {
+    const index = connections.findIndex((connection) =>
+      !connection.custom && connection.provider === provider.id);
+    if (index >= 0) {
+      edit(index);
+      return;
+    }
+    const model = provider.models[0];
+    setEditingIndex(connections.length);
+    setDraft({
+      apiKey: "",
+      baseUrl: provider.baseUrl,
+      custom: false,
+      modelId: model?.id ?? "",
+      provider: provider.id,
+      supportsThinking: model?.supportsThinking ?? false,
+    });
+  };
+
+  const add = () => {
+    setEditingIndex(connections.length);
+    setDraft(emptyModelConnection());
+  };
+
+  const saveDraft = () => {
+    if (!draft || editingIndex === null) return;
+    const normalized = {
+      ...draft,
+      apiKey: draft.apiKey.trim(),
+      baseUrl: draft.baseUrl.trim(),
+      modelId: draft.modelId.trim(),
+      provider: draft.provider.trim(),
+    };
+    const next = editingIndex < connections.length
+      ? connections.map((connection, index) =>
+          index === editingIndex ? normalized : connection)
+      : [...connections, normalized];
+    persist(next, connections.length === 0 ? 0 : active);
+    setDraft(null);
+    setEditingIndex(null);
+  };
+
+  const remove = (index: number) => {
+    const next = connections.filter((_, candidate) => candidate !== index);
+    const nextActive = active === index
+      ? Math.max(0, index - 1)
+      : active > index ? active - 1 : active;
+    persist(next, nextActive);
+  };
+
+  const updateDraft = <Key extends keyof PiModelConnection>(
+    key: Key,
+    value: PiModelConnection[Key],
+  ) => setDraft((current) => current ? { ...current, [key]: value } : current);
+
+  const draftReady = Boolean(
+    draft?.apiKey.trim() &&
+    draft.baseUrl.trim() &&
+    draft.modelId.trim() &&
+    draft.provider.trim(),
+  );
+  const providerRows = providers.map((provider) => ({
+    connectionIndex: connections.findIndex((connection) =>
+      !connection.custom && connection.provider === provider.id),
+    provider,
+  }));
+  const customRows = connections.flatMap((connection, connectionIndex) =>
+    connection.custom ? [{ connection, connectionIndex }] : []);
+  const draftProvider = draft && !draft.custom
+    ? providers.find((provider) => provider.id === draft.provider)
+    : undefined;
 
   return (
     <section className="mx-auto grid min-h-full w-full min-w-0 max-w-4xl content-start gap-10 px-10 py-10">
-      <div className="flex items-center justify-between gap-4">
-        <h1 className="text-2xl font-semibold tracking-normal">{t("settings.providers")}</h1>
-        <Button
-          disabled={connections.some((connection) =>
-            !connection.apiKey.trim() || !connection.baseUrl.trim() ||
-            !connection.modelId.trim() || !connection.provider.trim())}
-          onClick={save}
-          type="button"
-        >
-          {saved ? t("common.saved") : t("common.save")}
-        </Button>
-      </div>
+      <h1 className="text-2xl font-semibold tracking-normal">{t("settings.providers")}</h1>
       <SettingsGroup
-        description={t("web.configurationDescription")}
-        title={t("web.configurationTitle")}
+        description={t("web.builtinProvidersDescription")}
+        title={t("settings.authenticationGroup")}
       >
-        {connections.map((connection, index) => (
-          <div className="grid gap-4 px-4 py-4" key={index}>
-            <div className="flex items-center justify-between gap-3">
+        {providerRows.map(({ connectionIndex, provider }) => {
+          const connection = connectionIndex >= 0
+            ? connections[connectionIndex]
+            : undefined;
+          return (
+            <div className="flex min-h-14 items-center gap-4 px-4 py-3" key={provider.id}>
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-sm font-medium">
+                  {provider.name}
+                </div>
+                <div className="text-muted-foreground truncate text-xs">
+                  {connection ? connection.modelId : provider.id}
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {connection && active === connectionIndex ? (
+                  <span className="text-muted-foreground flex items-center gap-1.5 px-2 text-xs">
+                    <CheckIcon className="size-3.5" />
+                    {t("web.activeModel")}
+                  </span>
+                ) : connection ? (
+                  <Button
+                    onClick={() => persist(connections, connectionIndex)}
+                    size="sm"
+                    type="button"
+                    variant="outline"
+                  >
+                    {t("web.useModel")}
+                  </Button>
+                ) : null}
+                <Button
+                  onClick={() => configureProvider(provider)}
+                  size="sm"
+                  type="button"
+                  variant={connection && active === connectionIndex ? "ghost" : "outline"}
+                >
+                  {connection ? t("web.configure") : t("web.addApiKey")}
+                </Button>
+                {connection ? (
+                  <Button
+                    aria-label={t("web.removeModel")}
+                    onClick={() => remove(connectionIndex)}
+                    size="icon-sm"
+                    title={t("web.removeModel")}
+                    type="button"
+                    variant="ghost"
+                  >
+                    <Trash2Icon />
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+          );
+        })}
+        {customRows.map(({ connection, connectionIndex }) => (
+          <div
+            className="flex min-h-14 items-center gap-4 px-4 py-3"
+            key={`custom:${connection.provider}:${connectionIndex}`}
+          >
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-sm font-medium">
+                {connection.provider}
+              </div>
+              <div className="text-muted-foreground truncate text-xs">
+                {connection.modelId}
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {active === connectionIndex ? (
+                <span className="text-muted-foreground flex items-center gap-1.5 px-2 text-xs">
+                  <CheckIcon className="size-3.5" />
+                  {t("web.activeModel")}
+                </span>
+              ) : (
+                <Button
+                  onClick={() => persist(connections, connectionIndex)}
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                >
+                  {t("web.useModel")}
+                </Button>
+              )}
               <Button
-                className="min-w-0 justify-start"
-                onClick={() => {
-                  setActive(index);
-                  setSaved(false);
-                }}
+                onClick={() => edit(connectionIndex)}
                 size="sm"
                 type="button"
-                variant={active === index ? "secondary" : "ghost"}
+                variant="ghost"
               >
-                <span className="truncate">
-                  {connection.provider}/{connection.modelId || t("web.unnamedModel")}
-                </span>
+                {t("web.configure")}
               </Button>
-              {connections.length > 1 ? (
-                <Button
-                  aria-label={t("web.removeModel")}
-                  onClick={() => {
-                    setSaved(false);
-                    setConnections((current) => current.filter((_, candidate) => candidate !== index));
-                    setActive((current) => current === index
-                      ? Math.max(0, index - 1)
-                      : current > index ? current - 1 : current);
-                  }}
-                  size="icon-xs"
-                  title={t("web.removeModel")}
-                  type="button"
-                  variant="ghost"
-                >
-                  <Trash2Icon />
-                </Button>
-              ) : null}
+              <Button
+                aria-label={t("web.removeModel")}
+                onClick={() => remove(connectionIndex)}
+                size="icon-sm"
+                title={t("web.removeModel")}
+                type="button"
+                variant="ghost"
+              >
+                <Trash2Icon />
+              </Button>
             </div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className="grid gap-1.5 text-sm">
-                <span>{t("web.provider")}</span>
-                <Input onChange={(event) => update(index, "provider", event.target.value)} value={connection.provider} />
-              </label>
-              <label className="grid gap-1.5 text-sm">
-                <span>{t("web.modelId")}</span>
-                <Input onChange={(event) => update(index, "modelId", event.target.value)} value={connection.modelId} />
-              </label>
-            </div>
-            <label className="grid gap-1.5 text-sm">
-              <span>{t("web.baseUrl")}</span>
-              <Input inputMode="url" onChange={(event) => update(index, "baseUrl", event.target.value)} value={connection.baseUrl} />
-            </label>
-            <label className="grid gap-1.5 text-sm">
-              <span>{t("web.apiKey")}</span>
-              <Input autoComplete="off" onChange={(event) => update(index, "apiKey", event.target.value)} type="password" value={connection.apiKey} />
-            </label>
-            <Button
-              className="w-fit"
-              onClick={() => update(index, "supportsThinking", !connection.supportsThinking)}
-              size="sm"
-              type="button"
-              variant={connection.supportsThinking ? "secondary" : "outline"}
-            >
-              {connection.supportsThinking ? t("web.thinkingEnabled") : t("web.thinkingDisabled")}
-            </Button>
           </div>
         ))}
       </SettingsGroup>
       <div className="flex items-center justify-between gap-4">
-        <Button
-          onClick={() => {
-            setConnections((current) => [...current, emptyModelConnection()]);
-            setSaved(false);
-          }}
-          type="button"
-          variant="outline"
-        >
+        <Button onClick={add} type="button" variant="outline">
           <PlusIcon />
-          {t("web.addModel")}
+          {t("web.addCustomProvider")}
         </Button>
         <p className="text-muted-foreground text-xs">{t("web.apiKeyHint")}</p>
       </div>
+
+      <Dialog
+        onOpenChange={(open) => {
+          if (!open) {
+            setDraft(null);
+            setEditingIndex(null);
+          }
+        }}
+        open={draft !== null}
+      >
+        <DialogContent>
+          <form
+            className="contents"
+            onSubmit={(event) => {
+              event.preventDefault();
+              saveDraft();
+            }}
+          >
+            <DialogHeader>
+              <DialogTitle>
+                {draftProvider?.name ?? t("web.configure")}
+              </DialogTitle>
+              <DialogDescription>{t("web.browserProviderDescription")}</DialogDescription>
+            </DialogHeader>
+            {draft ? (
+              <div className="grid gap-4">
+                {draft.custom ? (
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <label className="grid gap-1.5 text-sm">
+                      <span>{t("web.provider")}</span>
+                      <Input
+                        autoFocus
+                        onChange={(event) => updateDraft("provider", event.target.value)}
+                        value={draft.provider}
+                      />
+                    </label>
+                    <label className="grid gap-1.5 text-sm">
+                      <span>{t("web.modelId")}</span>
+                      <Input
+                        onChange={(event) => updateDraft("modelId", event.target.value)}
+                        value={draft.modelId}
+                      />
+                    </label>
+                  </div>
+                ) : (
+                  <label className="grid gap-1.5 text-sm">
+                    <span>{t("web.modelId")}</span>
+                    <Select
+                      onValueChange={(value) => {
+                        const model = draftProvider?.models.find((candidate) => candidate.id === value);
+                        if (!model) return;
+                        setDraft((current) => current ? {
+                          ...current,
+                          modelId: model.id,
+                          supportsThinking: model.supportsThinking,
+                        } : current);
+                      }}
+                      value={draft.modelId}
+                    >
+                      <SelectTrigger className="w-full">
+                        <SelectValue>
+                          {draftProvider?.models.find((model) =>
+                            model.id === draft.modelId)?.name ?? draft.modelId}
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectContent>
+                        {draftProvider?.models.map((model) => (
+                          <SelectItem key={model.id} value={model.id}>
+                            {model.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </label>
+                )}
+                {draft.custom ? (
+                  <label className="grid gap-1.5 text-sm">
+                    <span>{t("web.baseUrl")}</span>
+                    <Input
+                      inputMode="url"
+                      onChange={(event) => updateDraft("baseUrl", event.target.value)}
+                      value={draft.baseUrl}
+                    />
+                  </label>
+                ) : null}
+                <label className="grid gap-1.5 text-sm">
+                  <span>{t("web.apiKey")}</span>
+                  <Input
+                    autoComplete="off"
+                    autoFocus={!draft.custom}
+                    onChange={(event) => updateDraft("apiKey", event.target.value)}
+                    type="password"
+                    value={draft.apiKey}
+                  />
+                </label>
+                {draft.custom ? (
+                  <div className="flex min-h-10 items-center justify-between gap-4">
+                    <div>
+                      <div className="text-sm font-medium">{t("model.thinking")}</div>
+                      <div className="text-muted-foreground text-xs">
+                        {draft.supportsThinking
+                          ? t("web.thinkingEnabled")
+                          : t("web.thinkingDisabled")}
+                      </div>
+                    </div>
+                    <Switch
+                      aria-label={t("model.thinking")}
+                      checked={draft.supportsThinking}
+                      onCheckedChange={(checked) => updateDraft("supportsThinking", checked)}
+                    />
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+            <DialogFooter>
+              <Button
+                onClick={() => {
+                  setDraft(null);
+                  setEditingIndex(null);
+                }}
+                type="button"
+                variant="outline"
+              >
+                {t("common.cancel")}
+              </Button>
+              <Button disabled={!draftReady} type="submit">
+                {t("common.save")}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </section>
   );
 };

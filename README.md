@@ -39,18 +39,20 @@ npm install
 npm run dev:web
 ```
 
-Use `npm run build:web` for a production build. The configured
-OpenAI-compatible model endpoint must allow browser CORS requests. The API key
-is stored in this browser's local storage, while transcripts are stored in
-IndexedDB. Closing the page stops an active run.
+Use `npm run build:web` for a production build. Web exposes Pi's built-in
+API-key Provider and model catalogs plus custom OpenAI-compatible Providers.
+Direct model endpoints must allow browser CORS requests. API keys are stored in
+this browser's local storage, while transcripts are stored in IndexedDB.
+Closing the page stops an active run.
 
 This browser target is intentionally separate from Pi Desktop sessions and
-configuration. It supports multiple browser model connections and thinking
-levels, image/text attachments, session rename/archive/delete/import/export,
-Pi steering and follow-up queues, automatic/manual context compaction, provider
-retries, browser project-directory access, Pi read/write/edit/find/grep/ls
-tools, skills, and prompt templates. Shell, Git, PWA installation, multi-tab
-coordination, extensions, and packages are intentionally out of scope.
+configuration. It supports multiple browser Provider credentials and Pi's
+built-in model catalogs, thinking levels, image/text attachments, session
+rename/archive/delete/import/export, Pi steering and follow-up queues,
+automatic/manual context compaction, Provider retries, optional browser folder
+access, Pi read/write/edit/find/grep/ls tools, skills, and prompt templates.
+Shell, Git, PWA installation, multi-tab coordination, extensions, and packages
+are intentionally out of scope.
 
 ## Explore Pi
 

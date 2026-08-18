@@ -129,12 +129,28 @@ export class BrowserWorkspace implements ExecutionEnv {
     if (!window.showDirectoryPicker) {
       throw new Error(i18n.t("web.errors.directoryUnsupported"));
     }
-    const handle = await window.showDirectoryPicker({ id: "pi-web-project", mode: "readwrite" });
+    const handle = await window.showDirectoryPicker({ id: "pi-web-folder", mode: "readwrite" });
     this.handle = handle;
     const database = await openDatabase();
     try {
       await requestResult(
         database.transaction(WORKSPACE_STORE, "readwrite").objectStore(WORKSPACE_STORE).put(handle, WORKSPACE_KEY),
+      );
+    } finally {
+      database.close();
+    }
+    this.notify();
+  }
+
+  async clear(): Promise<void> {
+    this.handle = null;
+    const database = await openDatabase();
+    try {
+      await requestResult(
+        database
+          .transaction(WORKSPACE_STORE, "readwrite")
+          .objectStore(WORKSPACE_STORE)
+          .delete(WORKSPACE_KEY),
       );
     } finally {
       database.close();
