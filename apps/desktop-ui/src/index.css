@@ -4,6 +4,9 @@
 @import "@fontsource-variable/geist";
 @import "tw-shimmer";
 
+/* Keep the desktop component tree as the single Tailwind source for every host. */
+@source "./";
+
 @custom-variant dark (&:is(.dark *));
 
 :root {

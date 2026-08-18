@@ -26,6 +26,7 @@ import type { PiClient, PiThreadMetadata } from "@assistant-ui/react-pi";
 import type { PiDesktopBootstrap } from "@pi-desktop/contracts";
 import {
   CheckIcon,
+  ArchiveRestoreIcon,
   BookOpenIcon,
   ChevronDownIcon,
   FolderIcon,
@@ -39,6 +40,7 @@ import {
   SettingsIcon,
   SquarePenIcon,
   Trash2Icon,
+  UploadIcon,
   XIcon,
 } from "lucide-react";
 import {
@@ -98,12 +100,16 @@ export const ThreadList: FC<{
   onOpenExtensions: () => void;
   onOpenSettings: () => void;
   onOpenResources: () => void;
+  onImportSession?: () => void;
   onPinnedChange: (threadId: string, pinned: boolean) => void;
   onSelectWorkspace: (
     workspacePath: string | null,
     threadId?: string,
   ) => void;
   switchingWorkspacePath: string | null | undefined;
+  showArchived?: boolean;
+  showExtensions?: boolean;
+  showPin?: boolean;
 }> = ({
   activeView,
   bootstrap,
@@ -116,9 +122,13 @@ export const ThreadList: FC<{
   onOpenExtensions,
   onOpenSettings,
   onOpenResources,
+  onImportSession,
   onPinnedChange,
   onSelectWorkspace,
   switchingWorkspacePath,
+  showArchived = false,
+  showExtensions = true,
+  showPin = true,
 }) => {
   const { t } = useTranslation();
   const aui = useAui();
@@ -214,11 +224,11 @@ export const ThreadList: FC<{
     return result;
   }, [bootstrap.defaultWorkspacePath, groups, noProjectThreads]);
 
-  const pinnedThreads = bootstrap.pinnedThreadIds.flatMap((threadId) => {
+  const pinnedThreads = showPin ? bootstrap.pinnedThreadIds.flatMap((threadId) => {
     const thread = catalogByThreadId.get(threadId);
     return thread ? [thread] : [];
-  });
-  const pinnedThreadIds = new Set(bootstrap.pinnedThreadIds);
+  }) : [];
+  const pinnedThreadIds = new Set(showPin ? bootstrap.pinnedThreadIds : []);
   const recentThreads = noProjectThreads.filter(
     (metadata) => !pinnedThreadIds.has(metadata.id),
   );
@@ -310,6 +320,7 @@ export const ThreadList: FC<{
             onOpen={onOpenChat}
             onPinnedChange={onPinnedChange}
             pinned={pinned}
+            showPin={showPin}
           />
         </ThreadListItemByIndexProvider>
       );
@@ -329,6 +340,7 @@ export const ThreadList: FC<{
         onRename={(title) => mutateCatalog(() =>
           client.renameThread(thread.metadata.id, title))}
         pinned={pinned}
+        showPin={showPin}
       />
     );
   };
@@ -346,6 +358,7 @@ export const ThreadList: FC<{
         onOpen={onOpenChat}
         onPinnedChange={onPinnedChange}
         pinned={false}
+        showPin={showPin}
       />
     </ThreadListItemByIndexProvider>
   );
@@ -384,16 +397,29 @@ export const ThreadList: FC<{
           <SidebarPrimaryIcon><BookOpenIcon /></SidebarPrimaryIcon>
           <span className="whitespace-nowrap leading-5">{t("threadList.resources")}</span>
         </Button>
-        <Button
-          className={cn(primaryActionClass, activeItemClass)}
-          data-active={activeView === "extensions" ? "true" : undefined}
-          onClick={onOpenExtensions}
-          type="button"
-          variant="ghost"
-        >
-          <SidebarPrimaryIcon><PackageIcon /></SidebarPrimaryIcon>
-          <span className="whitespace-nowrap leading-5">{t("threadList.packages")}</span>
-        </Button>
+        {showExtensions ? (
+          <Button
+            className={cn(primaryActionClass, activeItemClass)}
+            data-active={activeView === "extensions" ? "true" : undefined}
+            onClick={onOpenExtensions}
+            type="button"
+            variant="ghost"
+          >
+            <SidebarPrimaryIcon><PackageIcon /></SidebarPrimaryIcon>
+            <span className="whitespace-nowrap leading-5">{t("threadList.packages")}</span>
+          </Button>
+        ) : null}
+        {onImportSession ? (
+          <Button
+            className={primaryActionClass}
+            onClick={onImportSession}
+            type="button"
+            variant="ghost"
+          >
+            <SidebarPrimaryIcon><UploadIcon /></SidebarPrimaryIcon>
+            <span className="whitespace-nowrap leading-5">{t("sessionActions.importJsonl")}</span>
+          </Button>
+        ) : null}
       </div>
 
       <div className="flex min-h-0 w-full min-w-0 flex-1 flex-col px-2 pb-2">
@@ -534,6 +560,27 @@ export const ThreadList: FC<{
               </div>
             </SidebarSection>
           ) : null}
+
+          {showArchived ? (
+            <SidebarSection label={t("web.archived")}>
+              <div className="flex flex-col">
+                <ThreadListPrimitive.Items archived>
+                  {() => (
+                    <DesktopThreadListItem
+                      active={activeView === "chat"}
+                      archived
+                      nested={false}
+                      onMutated={() => setCatalogRevision((value) => value + 1)}
+                      onOpen={onOpenChat}
+                      onPinnedChange={onPinnedChange}
+                      pinned={false}
+                      showPin={false}
+                    />
+                  )}
+                </ThreadListPrimitive.Items>
+              </div>
+            </SidebarSection>
+          ) : null}
         </div>
       </div>
 
@@ -603,22 +650,26 @@ const SidebarSection: FC<{
   );
 };
 
-const ThreadListItem: FC<{
+export const DesktopThreadListItem: FC<{
   active: boolean;
+  archived?: boolean;
   fallbackTitle?: string;
   nested: boolean;
   onMutated: () => void;
   onOpen: () => void;
   onPinnedChange: (threadId: string, pinned: boolean) => void;
   pinned: boolean;
+  showPin?: boolean;
 }> = ({
   active,
+  archived = false,
   fallbackTitle,
   nested,
   onMutated,
   onOpen,
   onPinnedChange,
   pinned,
+  showPin = true,
 }) => {
   const { t } = useTranslation();
   const aui = useAui();
@@ -679,17 +730,35 @@ const ThreadListItem: FC<{
 
       {!renaming ? (
         <div className="absolute right-0.5 flex bg-inherit pl-3 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-          <Button
-            aria-label={pinned ? t("threadList.unpin") : t("threadList.pin")}
-            className={sidebarIconButtonClass}
-            onClick={() => onPinnedChange(piThreadId, !pinned)}
-            size="icon-xs"
-            title={pinned ? t("threadList.unpin") : t("threadList.pin")}
-            type="button"
-            variant="ghost"
-          >
-            {pinned ? <PinOffIcon /> : <PinIcon />}
-          </Button>
+          {archived ? (
+            <Button
+              aria-label={t("web.unarchive")}
+              className={sidebarIconButtonClass}
+              onClick={() => {
+                aui.threadListItem.unarchive();
+                onMutated();
+              }}
+              size="icon-xs"
+              title={t("web.unarchive")}
+              type="button"
+              variant="ghost"
+            >
+              <ArchiveRestoreIcon />
+            </Button>
+          ) : null}
+          {showPin ? (
+            <Button
+              aria-label={pinned ? t("threadList.unpin") : t("threadList.pin")}
+              className={sidebarIconButtonClass}
+              onClick={() => onPinnedChange(piThreadId, !pinned)}
+              size="icon-xs"
+              title={pinned ? t("threadList.unpin") : t("threadList.pin")}
+              type="button"
+              variant="ghost"
+            >
+              {pinned ? <PinOffIcon /> : <PinIcon />}
+            </Button>
+          ) : null}
           <Button
             aria-label={t("threadList.rename")}
             className={sidebarIconButtonClass}
@@ -734,6 +803,8 @@ const ThreadListItem: FC<{
   );
 };
 
+const ThreadListItem = DesktopThreadListItem;
+
 const CatalogThreadItem: FC<{
   metadata: PiThreadMetadata;
   nested: boolean;
@@ -742,6 +813,7 @@ const CatalogThreadItem: FC<{
   onPinnedChange: (pinned: boolean) => void;
   onRename: (title: string) => Promise<void>;
   pinned: boolean;
+  showPin?: boolean;
 }> = ({
   metadata,
   nested,
@@ -750,6 +822,7 @@ const CatalogThreadItem: FC<{
   onPinnedChange,
   onRename,
   pinned,
+  showPin = true,
 }) => {
   const { t } = useTranslation();
   const [renaming, setRenaming] = useState(false);
@@ -784,7 +857,7 @@ const CatalogThreadItem: FC<{
       )}
       {!renaming ? (
         <div className="absolute right-0.5 flex bg-inherit pl-3 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-          <Button
+          {showPin ? <Button
             aria-label={pinned ? t("threadList.unpin") : t("threadList.pin")}
             className={sidebarIconButtonClass}
             onClick={() => onPinnedChange(!pinned)}
@@ -794,7 +867,7 @@ const CatalogThreadItem: FC<{
             variant="ghost"
           >
             {pinned ? <PinOffIcon /> : <PinIcon />}
-          </Button>
+          </Button> : null}
           <Button
             aria-label={t("threadList.rename")}
             className={sidebarIconButtonClass}

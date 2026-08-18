@@ -18,11 +18,27 @@ import type {
   PiResources,
   PiResourceType,
 } from "@pi-desktop/contracts";
-import { LoaderCircleIcon, RefreshCwIcon, SearchIcon } from "lucide-react";
+import { LoaderCircleIcon, PlusIcon, RefreshCwIcon, SearchIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, type FC } from "react";
 import { useTranslation } from "react-i18next";
 
 const RESOURCE_TYPES = ["skill", "extension", "prompt", "theme"] as const;
+const RESOURCE_SCOPES = ["global", "project"] as const;
+
+export type PiResourcesSource = {
+  import?: (resourceType: PiResourceType) => Promise<void>;
+  list: (workspacePath: string) => Promise<PiResources>;
+  reload?: () => Promise<void>;
+  resourceTypes?: readonly PiResourceType[];
+  scopes?: readonly PiResourceConfigScope[];
+  subscribe?: (listener: () => void) => () => void;
+  update?: (
+    resource: PiResourceInfo,
+    state: PiResourceConfigState,
+    configScope: PiResourceConfigScope,
+    workspacePath: string,
+  ) => Promise<PiResources>;
+};
 
 const errorText = (reason: unknown) =>
   reason instanceof Error ? reason.message : String(reason);
@@ -50,6 +66,7 @@ export const PiResourcesPage: FC<{
   projectPath: string | null;
   projectPaths: readonly string[];
   switchingProjectPath: string | null | undefined;
+  source?: PiResourcesSource;
   workspacePath: string;
 }> = ({
   onAddProject,
@@ -57,6 +74,7 @@ export const PiResourcesPage: FC<{
   projectPath,
   projectPaths,
   switchingProjectPath,
+  source,
   workspacePath,
 }) => {
   const { t } = useTranslation();
@@ -67,22 +85,38 @@ export const PiResourcesPage: FC<{
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [reloading, setReloading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const resourceTypes = source?.resourceTypes ?? RESOURCE_TYPES;
+  const scopes = source?.scopes ?? RESOURCE_SCOPES;
+
+  useEffect(() => {
+    if (!resourceTypes.includes(resourceType)) {
+      setResourceType(resourceTypes[0] ?? "skill");
+    }
+  }, [resourceType, resourceTypes]);
+
+  useEffect(() => {
+    if (!scopes.includes(scope)) setScope(scopes[0] ?? "global");
+  }, [scope, scopes]);
 
   const loadResources = useCallback(async () => {
-    const value = await window.piDesktop.listResources(workspacePath);
+    const value = await (source?.list(workspacePath) ?? window.piDesktop.listResources(workspacePath));
     setResources(value);
-  }, [workspacePath]);
+  }, [source, workspacePath]);
 
   useEffect(() => {
     let active = true;
     setResources(null);
     setError(null);
-    void window.piDesktop.listResources(workspacePath).then(
+    void (source?.list(workspacePath) ?? window.piDesktop.listResources(workspacePath)).then(
       (value) => { if (active) setResources(value); },
       (reason: unknown) => { if (active) setError(errorText(reason)); },
     );
     return () => { active = false; };
-  }, [workspacePath]);
+  }, [source, workspacePath]);
+
+  useEffect(() => source?.subscribe?.(() => {
+    void loadResources().catch((reason: unknown) => setError(errorText(reason)));
+  }), [loadResources, source]);
 
   const resourcesForType = useMemo(() => {
     if (scope === "project" && !projectPath) return [];
@@ -111,13 +145,15 @@ export const PiResourcesPage: FC<{
     setBusyKey(resourceKey(resource));
     setError(null);
     try {
-      setResources(await window.piDesktop.updateResource({
-        configScope: scope,
-        path: resource.path,
-        resourceType: resource.resourceType,
-        state,
-        workspacePath,
-      }));
+      setResources(source?.update
+        ? await source.update(resource, state, scope, workspacePath)
+        : await window.piDesktop.updateResource({
+            configScope: scope,
+            path: resource.path,
+            resourceType: resource.resourceType,
+            state,
+            workspacePath,
+          }));
     } catch (reason) {
       setError(errorText(reason));
     } finally {
@@ -129,7 +165,9 @@ export const PiResourcesPage: FC<{
     setReloading(true);
     setError(null);
     try {
-      await window.piDesktop.reloadResources();
+      if (source?.import) await source.import(resourceType);
+      else if (source?.reload) await source.reload();
+      else await window.piDesktop.reloadResources();
       await loadResources();
     } catch (reason) {
       setError(errorText(reason));
@@ -153,19 +191,24 @@ export const PiResourcesPage: FC<{
           >
             {reloading ? (
               <LoaderCircleIcon className="animate-spin" />
+            ) : source?.import ? (
+              <PlusIcon />
             ) : (
               <RefreshCwIcon />
             )}
-            {t("resources.reload")}
+            {source?.import
+              ? t(resourceType === "skill" ? "web.importSkills" : "web.importTemplates")
+              : t("resources.reload")}
           </Button>
         </header>
 
         <div
           aria-label={t("resources.typeLabel")}
-          className="grid grid-cols-4 overflow-hidden rounded-lg border"
+          className="grid overflow-hidden rounded-lg border"
           role="tablist"
+          style={{ gridTemplateColumns: `repeat(${resourceTypes.length}, minmax(0, 1fr))` }}
         >
-          {RESOURCE_TYPES.map((value) => (
+          {resourceTypes.map((value) => (
             <button
               aria-selected={resourceType === value}
               className={cn(
@@ -188,7 +231,7 @@ export const PiResourcesPage: FC<{
             className="flex gap-5"
             role="tablist"
           >
-            {(["global", "project"] as const).map((value) => (
+            {scopes.map((value) => (
               <button
                 aria-selected={scope === value}
                 className={cn(
@@ -289,6 +332,7 @@ export const PiResourcesPage: FC<{
                             configScope={scope}
                             key={resourceKey(resource)}
                             onChange={(state) => void update(resource, state)}
+                            readOnly={!source?.update && Boolean(source)}
                             resource={resource}
                           />
                         ))}
@@ -309,8 +353,9 @@ const ResourceRow: FC<{
   busy: boolean;
   configScope: PiResourceConfigScope;
   onChange: (state: PiResourceConfigState) => void;
+  readOnly?: boolean;
   resource: PiResourceInfo;
-}> = ({ busy, configScope, onChange, resource }) => {
+}> = ({ busy, configScope, onChange, readOnly = false, resource }) => {
   const { t } = useTranslation();
   return (
     <div className="flex min-h-16 items-center gap-4 px-4 py-3">
@@ -335,7 +380,7 @@ const ResourceRow: FC<{
       {busy ? (
         <LoaderCircleIcon className="text-muted-foreground size-4 animate-spin" />
       ) : null}
-      {configScope === "global" ? (
+      {readOnly ? null : configScope === "global" ? (
         <Switch
           aria-label={t("resources.toggle", { name: resource.displayName })}
           checked={resource.state === "load"}

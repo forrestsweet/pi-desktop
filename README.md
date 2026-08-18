@@ -25,6 +25,33 @@ Pi remains the source of truth for agent behavior, sessions, tools, settings,
 and resources. Pi Desktop presents the Pi experience without creating a
 separate assistant or a separate data model.
 
+## Standalone browser client
+
+The standalone `apps/web` target runs Pi's browser-safe Agent loop directly in
+the page. It uses `@earendil-works/pi-agent-core` and
+`@earendil-works/pi-ai`; it does not start a Node.js service or bundle the Pi
+CLI. Web and Desktop render the same shared Thread, Composer, messages, queue,
+model selector, attachments, session items, controls, theme, and translations;
+only their Pi runtime and platform capability adapters differ.
+
+```bash
+npm install
+npm run dev:web
+```
+
+Use `npm run build:web` for a production build. The configured
+OpenAI-compatible model endpoint must allow browser CORS requests. The API key
+is stored in this browser's local storage, while transcripts are stored in
+IndexedDB. Closing the page stops an active run.
+
+This browser target is intentionally separate from Pi Desktop sessions and
+configuration. It supports multiple browser model connections and thinking
+levels, image/text attachments, session rename/archive/delete/import/export,
+Pi steering and follow-up queues, automatic/manual context compaction, provider
+retries, browser project-directory access, Pi read/write/edit/find/grep/ls
+tools, skills, and prompt templates. Shell, Git, PWA installation, multi-tab
+coordination, extensions, and packages are intentionally out of scope.
+
 ## Explore Pi
 
 ### Packages

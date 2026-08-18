@@ -28,12 +28,14 @@ import type {
   PiSessionTreeNode,
 } from "@pi-desktop/contracts";
 import {
+  ArchiveIcon,
   ArchiveRestoreIcon,
   CheckIcon,
   ChevronRightIcon,
   CopyPlusIcon,
   DownloadIcon,
   EllipsisIcon,
+  FileJsonIcon,
   GitBranchIcon,
   HistoryIcon,
   PencilIcon,
@@ -64,10 +66,20 @@ type Feedback = {
   title: string;
 };
 
+export type PiSessionActionsAdapter = {
+  compact: (
+    threadId: string,
+    customInstructions?: string,
+  ) => Promise<{ estimatedTokensAfter?: number; tokensBefore: number }>;
+  export: (threadId: string, format: "json" | "jsonl") => Promise<void>;
+  import: () => Promise<string | undefined>;
+};
+
 export const PiSessionActions: FC<{
+  adapter?: PiSessionActionsAdapter;
   title: string;
   workspacePath: string;
-}> = ({ title, workspacePath }) => {
+}> = ({ adapter, title, workspacePath }) => {
   const { t } = useTranslation();
   const aui = useAui();
   const session = usePiSession();
@@ -194,10 +206,10 @@ export const PiSessionActions: FC<{
   const compactSession = () => {
     if (!target) return;
     void run(async () => {
-      const result = await window.piDesktop.compactSession(
-        target,
-        compactInstructions.trim() || undefined,
-      );
+      const instructions = compactInstructions.trim() || undefined;
+      const result = adapter
+        ? await adapter.compact(target.threadId, instructions)
+        : await window.piDesktop.compactSession(target, instructions);
       setCompactOpen(false);
       setFeedback({
         message: t("sessionActions.compactCompleteDescription", {
@@ -209,12 +221,16 @@ export const PiSessionActions: FC<{
     });
   };
 
-  const exportSession = (format: PiSessionExportFormat) => {
+  const exportSession = (format: PiSessionExportFormat | "json") => {
     if (!target) return;
     void run(async () => {
+      if (adapter) {
+        await adapter.export(target.threadId, format === "json" ? "json" : "jsonl");
+        return;
+      }
       const result = await window.piDesktop.exportSession({
         ...target,
-        format,
+        format: format as PiSessionExportFormat,
       });
       if (!result.cancelled && result.path) {
         setFeedback({
@@ -230,6 +246,12 @@ export const PiSessionActions: FC<{
   const importSession = () => {
     if (!target) return;
     void run(async () => {
+      if (adapter) {
+        const threadId = await adapter.import();
+        setImportOpen(false);
+        if (threadId) await aui.threads.switchToThread(threadId);
+        return;
+      }
       const result = await window.piDesktop.importSession(target);
       setImportOpen(false);
       await switchToReplacement(result);
@@ -267,22 +289,22 @@ export const PiSessionActions: FC<{
             <PencilIcon className="size-3.5" />
             {t("threadList.rename")}
           </ThreadListItemMorePrimitive.Item>
-          <ThreadListItemMorePrimitive.Item
+          {!adapter ? <ThreadListItemMorePrimitive.Item
             className={menuItemClass}
             disabled={!target || isRunning}
             onSelect={openTree}
           >
             <HistoryIcon className="size-3.5" />
             {t("sessionActions.history")}
-          </ThreadListItemMorePrimitive.Item>
-          <ThreadListItemMorePrimitive.Item
+          </ThreadListItemMorePrimitive.Item> : null}
+          {!adapter ? <ThreadListItemMorePrimitive.Item
             className={menuItemClass}
             disabled={!target || isRunning}
             onSelect={cloneSession}
           >
             <CopyPlusIcon className="size-3.5" />
             {t("sessionActions.clone")}
-          </ThreadListItemMorePrimitive.Item>
+          </ThreadListItemMorePrimitive.Item> : null}
           <ThreadListItemMorePrimitive.Item
             className={menuItemClass}
             disabled={!target || isRunning}
@@ -292,14 +314,14 @@ export const PiSessionActions: FC<{
             {t("sessionActions.compact")}
           </ThreadListItemMorePrimitive.Item>
           <ThreadListItemMorePrimitive.Separator className="bg-border my-1 h-px" />
-          <ThreadListItemMorePrimitive.Item
+          {!adapter ? <ThreadListItemMorePrimitive.Item
             className={menuItemClass}
             disabled={!target}
             onSelect={() => exportSession("html")}
           >
             <DownloadIcon className="size-3.5" />
             {t("sessionActions.exportHtml")}
-          </ThreadListItemMorePrimitive.Item>
+          </ThreadListItemMorePrimitive.Item> : null}
           <ThreadListItemMorePrimitive.Item
             className={menuItemClass}
             disabled={!target}
@@ -308,6 +330,16 @@ export const PiSessionActions: FC<{
             <DownloadIcon className="size-3.5" />
             {t("sessionActions.exportJsonl")}
           </ThreadListItemMorePrimitive.Item>
+          {adapter ? (
+            <ThreadListItemMorePrimitive.Item
+              className={menuItemClass}
+              disabled={!target}
+              onSelect={() => exportSession("json")}
+            >
+              <FileJsonIcon className="size-3.5" />
+              {t("web.exportJson")}
+            </ThreadListItemMorePrimitive.Item>
+          ) : null}
           <ThreadListItemMorePrimitive.Item
             className={menuItemClass}
             disabled={!target || isRunning}
@@ -316,6 +348,21 @@ export const PiSessionActions: FC<{
             <ArchiveRestoreIcon className="size-3.5" />
             {t("sessionActions.importJsonl")}
           </ThreadListItemMorePrimitive.Item>
+          {adapter ? (
+            <>
+              <ThreadListItemMorePrimitive.Separator className="bg-border my-1 h-px" />
+              <ThreadListItemMorePrimitive.Item
+                className={menuItemClass}
+                disabled={!target || isRunning}
+                onSelect={() => void run(async () => {
+                  await aui.threadListItem.archive();
+                })}
+              >
+                <ArchiveIcon className="size-3.5" />
+                {t("web.archive")}
+              </ThreadListItemMorePrimitive.Item>
+            </>
+          ) : null}
         </ThreadListItemMorePrimitive.Content>
       </ThreadListItemMorePrimitive.Root>
 

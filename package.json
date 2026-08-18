@@ -7,16 +7,19 @@
     "packages/contracts",
     "packages/pi-runtime",
     "apps/desktop-ui",
-    "apps/desktop"
+    "apps/desktop",
+    "apps/web"
   ],
   "scripts": {
     "dev": "npm run dev -w @pi-desktop/desktop",
     "dev:desktop": "npm run dev:main -w @pi-desktop/desktop",
     "dev:renderer": "npm run dev -w @pi-desktop/desktop-ui",
+    "dev:web": "npm run dev -w @pi-desktop/web",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "lint": "npm run lint --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
-    "build": "npm run build -w @pi-desktop/desktop-ui -w @pi-desktop/desktop"
+    "build": "npm run build -w @pi-desktop/desktop-ui -w @pi-desktop/desktop -w @pi-desktop/web",
+    "build:web": "npm run build -w @pi-desktop/web"
   },
   "engines": {
     "node": ">=22.19"

@@ -34,7 +34,9 @@ import {
   LogOutIcon,
   MoonIcon,
   PaletteIcon,
+  PlusIcon,
   SunIcon,
+  Trash2Icon,
 } from "lucide-react";
 import {
   useEffect,
@@ -50,6 +52,22 @@ import { useTranslation } from "react-i18next";
 export type PiDesktopTheme = "dark" | "light";
 export type PiSettingsSection = "general" | "appearance" | "providers";
 
+export type PiModelConnection = {
+  apiKey: string;
+  baseUrl: string;
+  modelId: string;
+  provider: string;
+  supportsThinking: boolean;
+};
+
+export type PiModelConnectionSettings = {
+  load: () => {
+    active: number;
+    connections: readonly PiModelConnection[];
+  };
+  save: (connections: readonly PiModelConnection[], active: number) => void;
+};
+
 const settingsItems: readonly {
   icon: typeof PaletteIcon;
   id: PiSettingsSection;
@@ -64,8 +82,12 @@ export const PiSettingsSidebar: FC<{
   onBack: () => void;
   onSectionChange: (section: PiSettingsSection) => void;
   section: PiSettingsSection;
-}> = ({ onBack, onSectionChange, section }) => {
+  sections?: readonly PiSettingsSection[];
+}> = ({ onBack, onSectionChange, section, sections }) => {
   const { t } = useTranslation();
+  const visibleItems = sections
+    ? settingsItems.filter((item) => sections.includes(item.id))
+    : settingsItems;
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="pi-window-drag flex h-20 shrink-0 items-end gap-1 px-2 pb-3 pt-10">
@@ -83,7 +105,7 @@ export const PiSettingsSidebar: FC<{
       </div>
       <nav className="no-scrollbar flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto px-2 pb-3">
         <div className="text-muted-foreground px-2 pb-1 pt-2 text-xs">{t("settings.desktopGroup")}</div>
-        {settingsItems.filter((item) => item.id === "appearance").map((item) => {
+        {visibleItems.filter((item) => item.id === "appearance").map((item) => {
           const Icon = item.icon;
           const selected = item.id === section;
           return (
@@ -104,7 +126,7 @@ export const PiSettingsSidebar: FC<{
           );
         })}
         <div className="text-muted-foreground px-2 pb-1 pt-5 text-xs">Pi</div>
-        {settingsItems.filter((item) => item.id !== "appearance").map((item) => {
+        {visibleItems.filter((item) => item.id !== "appearance").map((item) => {
           const Icon = item.icon;
           const selected = item.id === section;
           return (
@@ -130,12 +152,13 @@ export const PiSettingsSidebar: FC<{
 };
 
 export const PiSettingsPage: FC<{
+  connectionSettings?: PiModelConnectionSettings;
   onLocaleChange: (locale: PiDesktopLocale) => void;
   onThemeChange: (theme: PiDesktopTheme) => void;
   section: PiSettingsSection;
   theme: PiDesktopTheme;
   workspacePath: string;
-}> = ({ onLocaleChange, onThemeChange, section, theme, workspacePath }) => {
+}> = ({ connectionSettings, onLocaleChange, onThemeChange, section, theme, workspacePath }) => {
   const contentRef = useRef<HTMLElement>(null);
 
   useLayoutEffect(() => {
@@ -145,13 +168,161 @@ export const PiSettingsPage: FC<{
   return (
     <main className="no-scrollbar h-full min-h-0 w-full min-w-0 overflow-x-hidden overflow-y-auto" ref={contentRef}>
       {section === "general" ? <GeneralSettings workspacePath={workspacePath} /> : null}
-      {section === "providers" ? <ProviderSettings workspacePath={workspacePath} /> : null}
+      {section === "providers" ? (
+        connectionSettings
+          ? <ModelConnectionSettings settings={connectionSettings} />
+          : <ProviderSettings workspacePath={workspacePath} />
+      ) : null}
       {section === "appearance" ? <AppearanceSettings
         onLocaleChange={onLocaleChange}
         onThemeChange={onThemeChange}
         theme={theme}
       /> : null}
     </main>
+  );
+};
+
+const emptyModelConnection = (): PiModelConnection => ({
+  apiKey: "",
+  baseUrl: "https://api.openai.com/v1",
+  modelId: "",
+  provider: "openai",
+  supportsThinking: false,
+});
+
+const ModelConnectionSettings: FC<{
+  settings: PiModelConnectionSettings;
+}> = ({ settings }) => {
+  const { t } = useTranslation();
+  const initial = settings.load();
+  const [connections, setConnections] = useState<PiModelConnection[]>(() =>
+    initial.connections.map((connection) => ({ ...connection })),
+  );
+  const [active, setActive] = useState(initial.active);
+  const [saved, setSaved] = useState(false);
+
+  const update = (
+    index: number,
+    key: keyof PiModelConnection,
+    value: boolean | string,
+  ) => {
+    setSaved(false);
+    setConnections((current) => current.map((connection, candidate) =>
+      candidate === index ? { ...connection, [key]: value } : connection));
+  };
+
+  const save = () => {
+    const normalized = connections.map((connection) => ({
+      ...connection,
+      apiKey: connection.apiKey.trim(),
+      baseUrl: connection.baseUrl.trim(),
+      modelId: connection.modelId.trim(),
+      provider: connection.provider.trim(),
+    }));
+    settings.save(normalized, active);
+    setConnections(normalized);
+    setSaved(true);
+  };
+
+  return (
+    <section className="mx-auto grid min-h-full w-full min-w-0 max-w-4xl content-start gap-10 px-10 py-10">
+      <div className="flex items-center justify-between gap-4">
+        <h1 className="text-2xl font-semibold tracking-normal">{t("settings.providers")}</h1>
+        <Button
+          disabled={connections.some((connection) =>
+            !connection.apiKey.trim() || !connection.baseUrl.trim() ||
+            !connection.modelId.trim() || !connection.provider.trim())}
+          onClick={save}
+          type="button"
+        >
+          {saved ? t("common.saved") : t("common.save")}
+        </Button>
+      </div>
+      <SettingsGroup
+        description={t("web.configurationDescription")}
+        title={t("web.configurationTitle")}
+      >
+        {connections.map((connection, index) => (
+          <div className="grid gap-4 px-4 py-4" key={index}>
+            <div className="flex items-center justify-between gap-3">
+              <Button
+                className="min-w-0 justify-start"
+                onClick={() => {
+                  setActive(index);
+                  setSaved(false);
+                }}
+                size="sm"
+                type="button"
+                variant={active === index ? "secondary" : "ghost"}
+              >
+                <span className="truncate">
+                  {connection.provider}/{connection.modelId || t("web.unnamedModel")}
+                </span>
+              </Button>
+              {connections.length > 1 ? (
+                <Button
+                  aria-label={t("web.removeModel")}
+                  onClick={() => {
+                    setSaved(false);
+                    setConnections((current) => current.filter((_, candidate) => candidate !== index));
+                    setActive((current) => current === index
+                      ? Math.max(0, index - 1)
+                      : current > index ? current - 1 : current);
+                  }}
+                  size="icon-xs"
+                  title={t("web.removeModel")}
+                  type="button"
+                  variant="ghost"
+                >
+                  <Trash2Icon />
+                </Button>
+              ) : null}
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="grid gap-1.5 text-sm">
+                <span>{t("web.provider")}</span>
+                <Input onChange={(event) => update(index, "provider", event.target.value)} value={connection.provider} />
+              </label>
+              <label className="grid gap-1.5 text-sm">
+                <span>{t("web.modelId")}</span>
+                <Input onChange={(event) => update(index, "modelId", event.target.value)} value={connection.modelId} />
+              </label>
+            </div>
+            <label className="grid gap-1.5 text-sm">
+              <span>{t("web.baseUrl")}</span>
+              <Input inputMode="url" onChange={(event) => update(index, "baseUrl", event.target.value)} value={connection.baseUrl} />
+            </label>
+            <label className="grid gap-1.5 text-sm">
+              <span>{t("web.apiKey")}</span>
+              <Input autoComplete="off" onChange={(event) => update(index, "apiKey", event.target.value)} type="password" value={connection.apiKey} />
+            </label>
+            <Button
+              className="w-fit"
+              onClick={() => update(index, "supportsThinking", !connection.supportsThinking)}
+              size="sm"
+              type="button"
+              variant={connection.supportsThinking ? "secondary" : "outline"}
+            >
+              {connection.supportsThinking ? t("web.thinkingEnabled") : t("web.thinkingDisabled")}
+            </Button>
+          </div>
+        ))}
+      </SettingsGroup>
+      <div className="flex items-center justify-between gap-4">
+        <Button
+          onClick={() => {
+            setConnections((current) => [...current, emptyModelConnection()]);
+            setSaved(false);
+          }}
+          type="button"
+          variant="outline"
+        >
+          <PlusIcon />
+          {t("web.addModel")}
+        </Button>
+        <p className="text-muted-foreground text-xs">{t("web.apiKeyHint")}</p>
+      </div>
+    </section>
   );
 };
 

@@ -75,6 +75,7 @@ import {
   KEY_ENTER_COMMAND,
 } from "lexical";
 import type {
+  PiClient,
   PiModelInfo as AssistantUiPiModelInfo,
   PiThinkingLevel as AssistantUiPiThinkingLevel,
 } from "@assistant-ui/react-pi";
@@ -110,6 +111,7 @@ import {
 } from "lucide-react";
 import {
   createContext,
+  type ComponentType,
   useCallback,
   useEffect,
   useContext,
@@ -135,14 +137,29 @@ const modelSelectionId = (
   model: Pick<PiModelInfo, "provider" | "modelId">,
 ) => `${model.provider}/${model.modelId}`;
 
-type ThreadProps = {
+type PiThreadClient = PiClient & {
+  consumeClearedQueue(threadId: string): ClearedPiQueue | undefined;
+};
+
+export type ThreadProps = {
   bootstrap: PiDesktopBootstrap;
-  client: PiDesktopClient;
+  client: PiThreadClient;
+  listCommands?: (
+    workspacePath: string,
+    sessionId: string | undefined,
+  ) => Promise<readonly PiSlashCommand[]>;
+  listFileReferences?: (
+    workspacePath: string,
+    query: string,
+  ) => Promise<readonly PiFileReference[]>;
   onChooseWorkspace: () => void;
   onPendingModelChange: (model: PendingPiModel) => void;
   onSelectWorkspace: (workspacePath: string | null) => void;
   pendingModel: PendingPiModel | null;
+  platform?: "browser" | "desktop";
+  SessionActions?: ComponentType<{ title: string; workspacePath: string }>;
   switchingWorkspacePath: string | null | undefined;
+  WorkspacePicker?: ComponentType;
 };
 
 type PiRunTimingsState = {
@@ -304,6 +321,23 @@ const PiRunTimingsProvider: FC<{
 };
 
 export const Thread: FC<ThreadProps> = (props) => {
+  const browser = props.platform === "browser";
+  const viewport = (
+    <>
+      <ThreadHeader
+        SessionActions={props.SessionActions}
+        workspacePath={props.bootstrap.effectiveWorkspacePath}
+      />
+      <ThreadPrimitive.Viewport className="aui-thread-viewport relative flex min-h-0 flex-1 flex-col overflow-x-auto overflow-y-auto scroll-smooth">
+        <ThreadPrimitive.Empty>
+          <EmptyThread {...props} />
+        </ThreadPrimitive.Empty>
+        <AuiIf condition={(state) => !state.thread.isEmpty}>
+          <ActiveThread {...props} />
+        </AuiIf>
+      </ThreadPrimitive.Viewport>
+    </>
+  );
   return (
     <ThreadPrimitive.Root
       className="aui-root aui-thread-root bg-background @container relative flex h-full min-h-0 flex-col"
@@ -315,27 +349,28 @@ export const Thread: FC<ThreadProps> = (props) => {
         ["--thread-max-width" as string]: "44rem",
       }}
     >
-      <PiBashProvider
-        client={props.client}
-        workspacePath={props.bootstrap.effectiveWorkspacePath}
-      >
-        <PiRunTimingsProvider workspacePath={props.bootstrap.effectiveWorkspacePath}>
-          <ThreadHeader workspacePath={props.bootstrap.effectiveWorkspacePath} />
-          <ThreadPrimitive.Viewport className="aui-thread-viewport relative flex min-h-0 flex-1 flex-col overflow-x-auto overflow-y-auto scroll-smooth">
-            <ThreadPrimitive.Empty>
-              <EmptyThread {...props} />
-            </ThreadPrimitive.Empty>
-            <AuiIf condition={(state) => !state.thread.isEmpty}>
-              <ActiveThread {...props} />
-            </AuiIf>
-          </ThreadPrimitive.Viewport>
-        </PiRunTimingsProvider>
-      </PiBashProvider>
+      {browser ? (
+        <PiRunTimingsContext.Provider value={{ state: "ready", timings: new Map() }}>
+          {viewport}
+        </PiRunTimingsContext.Provider>
+      ) : (
+        <PiBashProvider
+          client={props.client as PiDesktopClient}
+          workspacePath={props.bootstrap.effectiveWorkspacePath}
+        >
+          <PiRunTimingsProvider workspacePath={props.bootstrap.effectiveWorkspacePath}>
+            {viewport}
+          </PiRunTimingsProvider>
+        </PiBashProvider>
+      )}
     </ThreadPrimitive.Root>
   );
 };
 
-const ThreadHeader: FC<{ workspacePath: string }> = ({ workspacePath }) => {
+const ThreadHeader: FC<{
+  SessionActions?: ComponentType<{ title: string; workspacePath: string }>;
+  workspacePath: string;
+}> = ({ SessionActions = PiSessionActions, workspacePath }) => {
   const { t } = useTranslation();
   const isNewThread = useAuiState(
     (state) => state.threadListItem.status === "new",
@@ -363,7 +398,7 @@ const ThreadHeader: FC<{ workspacePath: string }> = ({ workspacePath }) => {
         <span className="min-w-0 truncate text-sm font-medium">
           <ThreadListItemPrimitive.Title fallback={displayTitle} />
         </span>
-        <PiSessionActions title={displayTitle} workspacePath={workspacePath} />
+        <SessionActions title={displayTitle} workspacePath={workspacePath} />
       </div>
     </header>
   );
@@ -699,7 +734,7 @@ const restoreClearedQueue = (
   );
 };
 
-const PiQueue: FC<{ client: PiDesktopClient }> = ({ client }) => {
+const PiQueue: FC<{ client: PiThreadClient }> = ({ client }) => {
   const { t } = useTranslation();
   const aui = useAui();
   const session = usePiSession();
@@ -731,7 +766,7 @@ const PiQueue: FC<{ client: PiDesktopClient }> = ({ client }) => {
   );
 };
 
-const CancelledQueueRestore: FC<{ client: PiDesktopClient }> = ({ client }) => {
+const CancelledQueueRestore: FC<{ client: PiThreadClient }> = ({ client }) => {
   const aui = useAui();
   const session = usePiSession();
   const isRunning = useAuiState((state) => state.thread.isRunning);
@@ -786,12 +821,16 @@ const Composer: FC<ThreadProps & {
 }> = ({
   bootstrap,
   client,
+  listCommands: listCommandsOverride,
+  listFileReferences,
   onChooseWorkspace,
   onPendingModelChange,
   onSelectWorkspace,
   pendingModel,
+  platform,
   showWorkspacePicker,
   switchingWorkspacePath,
+  WorkspacePicker,
 }) => {
   const { t } = useTranslation();
   const aui = useAui();
@@ -817,7 +856,8 @@ const Composer: FC<ThreadProps & {
     let active = true;
     setCommandsLoading(true);
     setCommandError(null);
-    window.piDesktop.listCommands(workspacePath, sessionId).then(
+    const listCommands = listCommandsOverride ?? window.piDesktop.listCommands;
+    listCommands(workspacePath, sessionId).then(
       (value) => {
         if (active) {
           setCommands(value);
@@ -832,7 +872,7 @@ const Composer: FC<ThreadProps & {
       },
     );
     return () => { active = false; };
-  }, [sessionId, workspacePath]);
+  }, [listCommandsOverride, sessionId, workspacePath]);
 
   const slash = unstable_useSlashCommandAdapter({
     commands: commands.map((command) => ({
@@ -850,7 +890,7 @@ const Composer: FC<ThreadProps & {
   const files = unstable_useLiveCompletionAdapter({
     fetcher: useCallback(
       (query: string) =>
-        window.piDesktop.listFileReferences(workspacePath, query).then(
+        (listFileReferences ?? window.piDesktop.listFileReferences)(workspacePath, query).then(
           (references: readonly PiFileReference[]) =>
             references.map((reference) => ({
               description: reference.description,
@@ -862,7 +902,7 @@ const Composer: FC<ThreadProps & {
               type: "file",
             })),
         ),
-      [workspacePath],
+      [listFileReferences, workspacePath],
     ),
   });
 
@@ -877,8 +917,8 @@ const Composer: FC<ThreadProps & {
           }
         }}
       >
-        <PiExtensionWidgets placement="aboveEditor" />
-        <PiExtensionStatuses />
+        {platform !== "browser" ? <PiExtensionWidgets placement="aboveEditor" /> : null}
+        {platform !== "browser" ? <PiExtensionStatuses /> : null}
         <ComposerPrimitive.AttachmentDropzone
           render={<div className="border-border/60 data-[dragging=true]:border-ring focus-within:border-border dark:border-muted-foreground/15 dark:focus-within:border-muted-foreground/30 flex w-full flex-col gap-1 rounded-(--composer-radius) border bg-(--composer-bg) p-(--composer-padding) shadow-[0_4px_16px_-8px_rgba(0,0,0,0.08),0_1px_2px_rgba(0,0,0,0.04)] transition-[border-color,box-shadow] data-[dragging=true]:border-dashed dark:shadow-none" />}
         >
@@ -910,10 +950,11 @@ const Composer: FC<ThreadProps & {
             pendingModel={pendingModel}
             showWorkspacePicker={showWorkspacePicker}
             switchingWorkspacePath={switchingWorkspacePath}
+            WorkspacePicker={WorkspacePicker}
             workspacePath={workspacePath}
           />
         </ComposerPrimitive.AttachmentDropzone>
-        <PiExtensionWidgets placement="belowEditor" />
+        {platform !== "browser" ? <PiExtensionWidgets placement="belowEditor" /> : null}
 
         <ComposerTriggerPopover
           action={{
@@ -980,7 +1021,7 @@ const Composer: FC<ThreadProps & {
 
 const ComposerActions: FC<{
   bootstrap: PiDesktopBootstrap;
-  client: PiDesktopClient;
+  client: PiThreadClient;
   modelOpen: boolean;
   onChooseWorkspace: () => void;
   onCommandError: (error: string | null) => void;
@@ -992,6 +1033,7 @@ const ComposerActions: FC<{
   showWorkspacePicker: boolean;
   switchingWorkspacePath: string | null | undefined;
   workspacePath: string;
+  WorkspacePicker?: ComponentType;
 }> = ({
   bootstrap,
   client,
@@ -1006,6 +1048,7 @@ const ComposerActions: FC<{
   showWorkspacePicker,
   switchingWorkspacePath,
   workspacePath,
+  WorkspacePicker: WorkspacePickerOverride,
 }) => {
   const { t } = useTranslation();
   const bash = useContext(PiBashContext);
@@ -1078,12 +1121,14 @@ const ComposerActions: FC<{
     <div className="relative flex h-7 items-center justify-between gap-2">
       <div className="flex h-7 min-w-0 items-center gap-1">
         {showWorkspacePicker ? (
-          <WorkspacePicker
-            bootstrap={bootstrap}
-            onChooseWorkspace={onChooseWorkspace}
-            onSelectWorkspace={onSelectWorkspace}
-            switchingWorkspacePath={switchingWorkspacePath}
-          />
+          WorkspacePickerOverride ? <WorkspacePickerOverride /> : (
+            <WorkspacePicker
+              bootstrap={bootstrap}
+              onChooseWorkspace={onChooseWorkspace}
+              onSelectWorkspace={onSelectWorkspace}
+              switchingWorkspacePath={switchingWorkspacePath}
+            />
+          )
         ) : null}
         <ComposerAddAttachment />
       </div>
